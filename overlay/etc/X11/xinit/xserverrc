@@ -1,0 +1,37 @@
+#!/bin/sh
+# Export the validated PowerVR/libhybris GPU environment into the X server.
+# tinydm/startx launches Xorg through this file, so live :0 receives the same
+# settings as the read-only :9 validation gate.
+
+: "${EGL_PLATFORM:=hwcomposer}"; export EGL_PLATFORM
+: "${HYBRIS_EGLPLATFORM:=hwcomposer}"; export HYBRIS_EGLPLATFORM
+: "${HYBRIS_EGLPLATFORM_DIR:=/usr/lib/libhybris}"; export HYBRIS_EGLPLATFORM_DIR
+: "${LIBEGL:=libEGL_mtk.so}"; export LIBEGL
+: "${LIBGLESV2:=libGLESv2_mtk.so}"; export LIBGLESV2
+: "${HYBRIS_LIBGLESV1:=libGLESv1_CM_mtk.so}"; export HYBRIS_LIBGLESV1
+: "${HYBRIS_LIBGLESV2:=libGLESv2_mtk.so}"; export HYBRIS_LIBGLESV2
+
+: "${HYBRIS_LD_LIBRARY_PATH:=/vendor/lib64/egl:/vendor/lib64/hw:/vendor/lib64:/system/lib64:/apex/com.android.runtime/lib64/bionic}"; export HYBRIS_LD_LIBRARY_PATH
+: "${LD_LIBRARY_PATH:=/usr/lib:$HYBRIS_LD_LIBRARY_PATH}"; export LD_LIBRARY_PATH
+
+: "${LIBVULKAN:=/system/lib64/libvulkan.so}"; export LIBVULKAN
+: "${HYBRIS_VULKANPLATFORM:=null}"; export HYBRIS_VULKANPLATFORM
+: "${HYBRIS_VULKANPLATFORM_DIR:=/usr/lib/libhybris}"; export HYBRIS_VULKANPLATFORM_DIR
+: "${VK_ICD_FILENAMES:=/usr/share/vulkan/icd.d/redmi9a-pvr.json}"; export VK_ICD_FILENAMES
+
+: "${HYBRIS_BUILD_PROP:=/system/build.prop}"; export HYBRIS_BUILD_PROP
+: "${HYBRIS_ANDROID_SDK_VERSION:=36}"; export HYBRIS_ANDROID_SDK_VERSION
+
+# The validated :9 run forced the MediaTek gralloc1 HAL and disabled the
+# diagnostic GL bridge.  Without these, Xorg starts with DRI2 disabled and
+# crashes after the hwcomposer screen is created.
+: "${HYBRIS_GRALLOC_VERSION:=1}"; export HYBRIS_GRALLOC_VERSION
+: "${HYBRIS_GL_BRIDGE:=0}"; export HYBRIS_GL_BRIDGE
+: "${HWC_ENABLE_DRI2:=1}"; export HWC_ENABLE_DRI2
+: "${HWC_DRI2_DRIVER:=hybris}"; export HWC_DRI2_DRIVER
+: "${HWC_ENABLE_DRI3:=0}"; export HWC_ENABLE_DRI3
+: "${LIBGL_DRIVERS_PATH:=/usr/lib/dri}"; export LIBGL_DRIVERS_PATH
+
+unset LIBGL_ALWAYS_SOFTWARE LIBGL_ALWAYS_INDIRECT MESA_LOADER_DRIVER_OVERRIDE
+
+exec /usr/bin/X -nolisten tcp "$@"

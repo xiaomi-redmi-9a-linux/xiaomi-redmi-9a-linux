@@ -1,0 +1,11 @@
+#!/sbin/openrc-run
+
+description="MediaTek GED GPU DVFS userspace governor"
+command="/usr/local/bin/gpu-dvfs.sh"
+command_args="monitor"
+command_background="yes"
+pidfile="/run/${RC_SVCNAME}.pid"
+
+depend() {
+	after udev
+}

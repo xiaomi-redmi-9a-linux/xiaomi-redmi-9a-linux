@@ -1,6 +1,6 @@
 # PowerVR Rogue GE8320 Hardware GPU Acceleration on Xiaomi Redmi 9A
 
-This document details the complete hardware GPU acceleration implementation for the **Xiaomi Redmi 9A** (`blossom` / `dandelion`, MediaTek Helio G25 MT6765 / MT6762G) running native **Alpine Linux** (aarch64, musl libc).
+This document tracks the PowerVR GPU work for the **Xiaomi Redmi 9A** (`blossom` / `dandelion`, MediaTek Helio G25 MT6765 / MT6762G) running native **Alpine Linux** (aarch64, musl libc). Kernel + EGL/GLES acceleration is proven; desktop GLX and Vulkan are validated on a secondary display and then enabled on live `:0`; DVFS profile hooks are available. Generated images still boot with the known-good fbdev/Sxmo path, and `gpu-xorg-mode.sh fbdev` plus the production rollback script remain available as recovery.
 
 ---
 
@@ -9,9 +9,9 @@ This document details the complete hardware GPU acceleration implementation for 
 * **GPU Core:** Imagination Technologies PowerVR Rogue GE8320 (Series 8XE)
 * **BVNC Hardware Revision:** `22.87.104.18`
 * **Driver DDK Version:** Rogue DDK `1.13@5776728`
-* **Firmware Files:** `rgx.fw` (198 KB) and `rgx.sh` (29 KB)
+* **Firmware Files:** `rgx.fw` (114,688 bytes) and `rgx.sh` (309,200 bytes)
 * **Kernel Driver:** `drivers/gpu/mediatek/gpu_rgx/m1.13ED5776728` (`pvrsrvkm`)
-* **Userspace Bridge:** Patched `libhybris` for 64-bit musl libc connecting to vendor Android 11 64-bit bionic graphics HALs.
+* **Userspace Bridge:** Patched `libhybris` for 64-bit musl libc connecting to vendor Android 16 64-bit bionic graphics HALs (`1.13@5776728`). The live phone was assembled manually; the reproducible image staging is described in section 7.
 
 ---
 
@@ -120,3 +120,430 @@ File: [`linux/overlay/etc/profile.d/01-hybris-gpu.sh`](file:///media/primaryHdd/
 export EGL_PLATFORM=fbdev
 export HYBRIS_EGLPLATFORM=fbdev
 ```
+
+---
+
+## 7. Reproducible GPU image build (implementation phase)
+
+The working GPU stack on the live phone was assembled manually. The image
+builder now stages the same artifacts from the repository so a fresh image is
+reproducible:
+
+```bash
+# Optional: capture the golden userspace from a working device (read-only on phone).
+./scripts/fetch-gpu-from-device.sh
+
+# Optional: build the EGL/GLES benchmark into overlay/usr/local/bin.
+CROSS_COMPILE=aarch64-linux-gnu- ./scripts/build-gpu-benchmark.sh
+
+# Build the rootfs. Set APK/APK_KEYS_DIR if the host does not provide 'apk'.
+APK=/path/to/apk.static APK_KEYS_DIR=/path/to/apk-keys \
+./scripts/build-alpine-rootfs.sh
+```
+
+Relevant switches:
+
+* `PROVISION_GPU_PACKAGES=0` — skip Alpine package installation.
+* `STAGE_GPU_ASSETS=0` — skip vendor blob/libhybris staging.
+* `ANDROID_DUMP_DIR=/path/to/dump` — override the vendor blob source.
+* `LIBHYBRIS_STAGE_DIR=/path/to/stage` — override the golden built EGL/GLES artifacts.
+* `LIBHYBRIS_VULKAN_STAGE_DIR=/path/to/stage` — override the cross-built Vulkan bridge artifacts.
+* `GLX_STAGE_DIR=/path/to/stage` — override cross-built Xorg module artifacts.
+* `APK=/path/to/apk.static` — use a static apk binary when the host has no `apk`.
+* `APK_KEYS_DIR=/path/to/apk-keys` — Alpine signing keys for that apk binary.
+* `REQUIRE_GPU_ASSETS=0` — warn instead of failing on missing vendor blobs.
+
+`kernel_xiaomi_blossom_linux/linux/libhybris/build-libhybris.sh` now builds the
+patched in-workspace `libhybris/` fork (not upstream `master`), uses real
+configure options, supports extra cross-configure arguments through
+`LIBHYBRIS_CONFIGURE_ARGS`, and can stage outputs with `STAGE_DIR=` / `DESTDIR=`.
+
+### Accelerated GLX and Vulkan cross-build
+
+The Xorg modules and the libhybris Vulkan bridge are built on the host with
+the in-workspace ZyC clang toolchain against an Alpine aarch64/musl sysroot;
+no packages are installed on the phone:
+
+```bash
+./scripts/prepare-host-toolchain-libs.sh # ZyC LLD host libs (first time only)
+./scripts/prepare-gpu-sysroot.sh      # Alpine aarch64/musl dev sysroot
+./scripts/build-libhybris-cross.sh   # libhybris + libvulkan.so bridge
+./scripts/build-glx-hybris.sh        # drihybris, glamor-hybris, hwcomposer DDX
+./scripts/build-alpine-rootfs.sh
+./scripts/verify-gpu-image.sh        # audit generated out/linux-rootfs.ext4
+```
+
+`prepare-host-toolchain-libs.sh` stages `libxml2.so.2` and `libicuuc.so.74`
+into `alpine-rootfs/host-libs`; the build scripts add that directory to
+`LD_LIBRARY_PATH` automatically. The sysroot must include `gcc` as well as
+`musl-dev` because Clang still needs `crtbegin.o`/`crtend.o` and `libgcc`.
+The scripts use the `aarch64-alpine-linux-musl` target so Clang can find the
+Alpine GCC installation; `prepare-gpu-sysroot.sh` also creates the non-PIC CRT
+aliases and the `libgcc_s.so` linker symlink that Alpine omits.
+
+`build-glx-hybris.sh` stages `hwcomposer_drv.so`, `libdrihybris.so`, and
+`libglamoreglhybris.so` into `alpine-rootfs/glx-hybris-stage`;
+`stage-glx-hybris.sh` copies them into the generated rootfs.  The image still
+boots with the fbdev Xorg config by default.  `gpu-xorg-mode.sh` checks for all
+three modules before switching, so an incomplete build cannot silently break
+the recovery path:
+
+```bash
+gpu-xorg-mode.sh hwcomposer
+gpu-xorg-mode.sh fbdev      # restore the known-good fallback
+gpu-xorg-mode.sh status
+```
+
+On the device, run `check-gpu` for a read-only status report. It follows the
+Xorg log matching `$DISPLAY`, so `DISPLAY=:9 check-gpu` inspects
+`/var/log/Xorg.9.log`:
+
+```bash
+check-gpu
+DISPLAY=:9 check-gpu
+check-gpu --benchmark
+```
+
+### Secondary-display validation before touching `:0`
+
+Do not switch `:0` until GLX works on a throwaway display. The live Sxmo
+session stays on fbdev throughout this test. The validation harness uses a
+read-only loop-mounted copy of the generated image, a private mount namespace,
+and a secondary Xorg on `:9`; it never writes to the live rootfs or `:0`.
+
+```bash
+# From the workspace root, after building the host artifacts:
+sudo bash alpine-rootfs/gpu-make-minimal-image.sh
+HWC_ENABLE_DRI2=1 \
+HWC_DRI2_DRIVER=hybris \
+bash alpine-rootfs/gpu-validate-host.sh
+```
+
+`HYBRIS_GL_BRIDGE` must be unset for the gate. The old bridge-enabled mode is
+still accepted as a diagnostic input, but `gpu-validate-remote.sh` forces
+`glx_ok=0` when it is set so it cannot satisfy the production gate.
+
+`gpu-validate-host.sh` copies the compact image to
+`/boot/blossom-gpu-test-minimal.ext4` and pipes `gpu-validate-remote.sh` to the
+phone over root SSH. The remote script:
+
+* mounts the image read-only and starts Xorg with `AutoAddDevices false` so
+  input hotplug cannot take down the throwaway server;
+* bind-mounts the image's `/vendor/lib64/egl` inside both Xorg and `glxinfo`,
+  because PowerVR hardcodes that Android path for its GLES module;
+* copies Mesa's `libGL` to `libGL-mesa.so.1.2.0` for diagnostics, then installs
+  the standalone PVR-backed `libGL` as the normal sonames in the throwaway
+  validation image. The generated full rootfs keeps Mesa as the default `libGL`
+  until the production payload is applied; live `:0` now uses the promoted
+  PVR-backed `libGL`;
+* uses `LIBGL_DRIVERS_PATH="$MNT/usr/lib/dri"` so AIGLX loads the staged
+  `hybris_dri.so` without modifying live `/usr/lib/dri`;
+* points `LIBVULKAN` at the image's Android system `/system/lib64/libvulkan.so`
+  and uses the null Vulkan platform, so `vulkaninfo` exercises the same HAL
+  path as the staged ICD without touching the live `/system`.
+
+The HWC DDX now probes HWC2 display handles directly through
+`hwc2_device_t->getFunction()` when `api_major >= 2`, with the original HWC1
+path retained for older HALs. The DDX advertises `hybris` to AIGLX; the small
+`hybris_dri.so` DRI2 module supplies the `__DRI_CORE`/`__DRI_DRI2` hooks needed
+to create a GLX provider. It deliberately reports itself as a stub and does not
+claim to be an accelerated renderer. The actual renderer strings come from a
+real libhybris EGL/GLES2 context in the standalone PVR-backed `libGL` used by
+the validation image.
+
+The patched libhybris also answers `hwservicemanager.ready` with `true` for
+`__system_property_find()`/`__system_property_read_callback()` on SDK >= 27.
+Without that shim, HIDL's `WaitForProperty()` loops forever in the Alpine image
+because no Android property service is running. The same SDK >= 27 path serves
+a small whitelist of static properties (`ro.hardware`, `ro.board.platform`,
+`ro.product.board`, `ro.hardware.vulkan`, `ro.arch`, `ro.vulkan.apex`) from
+`system/build.prop` to the Android Vulkan loader; other modern property APIs
+keep their normal Android behavior. For the HWC2 virtual display,
+the DDX calls `setOutputBuffer()` and `presentDisplay()` with the normal timer
+path enabled, but skips `validateDisplay()`/`acceptDisplayChanges()`: the
+MediaTek HAL dereferences a null overlay-engine pointer in
+`HWCDispatcher::decOvlEnginePowerModeChanged()` on that path. Xorg has already
+rendered the frame, so the single layer can be presented directly. Physical HWC
+display probing still fails on this HAL, so `:9` uses the virtual display.
+
+#### Why not Mesa 26.1 DRI3/Zink?
+
+Mesa 26.1's GLX DRI3 route reaches a real driver through
+`__DRI_MESA`/`createNewScreen3`; the old `hybris_dri.so` DRI2 vtable cannot
+satisfy that path. The available DRI3 Gallium candidates do not help here:
+
+* Zink requires `VK_KHR_timeline_semaphore` and `VK_EXT_robustness2`
+  (`nullDescriptor`). This PowerVR ICD exposes neither, and DDK
+  `1.13@5776728` is below Zink's `24.1@6554834` threshold.
+* Writing a new Mesa 26.1 Gallium/DRI3 PowerVR backend over libhybris GLES2
+  would require shader translation, texture/pixmap handling, sync objects,
+  and DRI3 buffer import/export. It is a much larger and uncertain project.
+
+The practical validation path is therefore a standalone client `libGL` backed
+by libhybris EGL/GLES2. It is promoted to the normal `libGL` sonames only in
+the compact validation image, so Mesa stays installed and untouched in the
+full rootfs. This is enough for `glxinfo`, simple GLES-backed clients, and the
+current Sxmo `dwm` session, which has no external GL compositor enabled. It is
+not a general desktop OpenGL implementation; any future compositor using GLX
+must be validated separately before `:0` is switched.
+
+Latest accepted `:9` GLX result:
+
+```text
+OpenGL vendor string: Imagination Technologies
+OpenGL renderer string: PowerVR Rogue GE8320
+OpenGL version string: OpenGL ES 3.2 build 1.13@5776728
+Accelerated: yes
+direct rendering: Yes
+```
+
+The Xorg log contains `glamor-hybris initialized`, `[DRI2] Setup complete`,
+`DRI driver: hybris`, and `GLX: Initialized DRI2 GL provider for screen 0`.
+It does not contain `Screen 0 is not DRI2 capable` or `no usable GL providers`,
+and `glxinfo` shows no `llvmpipe`, `swrast`, or `softpipe`. The strict run uses
+no output-buffer, timer, or forced-HWC1 workarounds and `glxinfo` exits 0.
+The final bridge-off run reported:
+
+```text
+Validation summary: glamor=1 bad_provider_lines=0 glx=1 vulkan=1
+RESULT: accelerated GLX validation PASSED on :9
+RESULT: Vulkan validation PASSED on :9
+```
+
+A diagnostic run with `HYBRIS_GL_BRIDGE=1` still showed the PVR renderer but was
+correctly rejected by the gate (`glx=0`). The full 5 GiB rootfs was rebuilt
+after the final DRI3/loader cleanup and again after the `gpu.conf` fallback,
+and `scripts/verify-gpu-image.sh` passed both times. The compact validation
+image was rebuilt from the final rootfs and the config-only gate was rerun
+successfully.
+
+Xorg is launched setuid and clears its environment after startup, so exporting
+`HWC_ENABLE_DRI2=1` from `xserverrc` is not sufficient for the DDX. The hwcomposer
+DDX therefore also reads `/etc/blossom/gpu.conf`; environment variables still
+take precedence for the temporary `:9` harness. A config-only gate run with all
+`HWC_*` variables cleared passed with the same result:
+
+```bash
+HWC_CONFIG_ONLY=1 HYBRIS_GL_BRIDGE=0 HYBRIS_GRALLOC_VERSION=1 \
+  bash alpine-rootfs/gpu-validate-host.sh
+```
+
+```text
+Config-only mode: HWC_* variables cleared; DDX must read /etc/blossom/gpu.conf.
+Validation summary: glamor=1 bad_provider_lines=0 glx=1 vulkan=1
+RESULT: accelerated GLX validation PASSED on :9
+RESULT: Vulkan validation PASSED on :9
+```
+
+### Vulkan on `:9`
+
+The Vulkan bridge must load the Android system loader at
+`/system/lib64/libvulkan.so`. The MediaTek vendor HAL
+`vendor/lib64/hw/vulkan.mt6765.so` implements the ICD but does not export
+`vkGetInstanceProcAddr()`, so using it as the bridge target cannot work. The
+image sets `ro.hardware.vulkan=mt6765`, provides a `vulkan.default.so` alias,
+and maps the optional `libpq_cust.so` probe to `libpq_cust_base.so`.
+
+With static properties invisible to bionic's SDK >= 27 property API,
+`vkCreateInstance()` succeeded but `vkEnumeratePhysicalDevices()` returned zero
+devices. Serving the small property whitelist above lets the Android loader
+find the PowerVR HAL. The remaining `libminisf is incompatible or missing`
+message from HWC is nonfatal for this path; no `libminisf` blob exists in the
+available Android dumps.
+
+Latest accepted `:9` Vulkan result:
+
+```text
+deviceName = PowerVR Rogue GE8320
+driverInfo = 1.13@5776728
+vulkaninfo exit=0
+```
+
+The validation harness now requires both GLX and Vulkan to pass.
+`vulkaninfo` output must contain the PowerVR device and DDK string, exit 0, and
+must not contain the zero-device range-check error. No temporary Vulkan debug
+or liblog-forwarding instrumentation is present in the final libhybris build.
+
+The PVR-backed `libGL` is not a general desktop OpenGL implementation: it
+implements the GLX/GL entry points needed by `glxinfo` and simple GLES-backed
+clients, and indirect GLX through Mesa may still warn that glamor uses GLES2.
+The full generated rootfs keeps Mesa under `libGL-mesa.so.1.2.0` and ships the
+PVR implementation under `/usr/lib/hybris-gl/`; the production payload promotes
+the PVR implementation to the normal `libGL.so.1` sonames on the device only
+after the strict `:9` gate passes. Live `:0` now uses that PVR-backed `libGL`
+with the hwcomposer/glamor-hybris presentation path.
+
+DVFS helper:
+
+```bash
+gpu-dvfs.sh status       # OPP count, ceiling, frequency, utilization
+gpu-dvfs.sh off          # lowest OPP (screenoff)
+gpu-dvfs.sh on           # highest OPP (unlock)
+rc-update add mtk-gpu-dvfs default   # optional polling governor
+```
+
+The Sxmo `screenoff`/`unlock` hooks call `blossom_power_profile.sh`, which clamps
+the GED GPU ceiling inline: screenoff forces the lowest OPP, unlock restores the
+highest. `gpu-dvfs.sh` exposes the same operations manually (`off`, `on`,
+`status`, `monitor`). GED sysfs values are OPP indexes (`0` = 650 MHz,
+`2` = 400 MHz), not kHz. Writing the ceiling only takes effect once the GPU
+wakes; this was verified with the benchmark under load.
+
+The helper and updated profile were initially missing from the deployed payload
+and were added after the post-reboot smoke test. Live verification on `:0`:
+
+```text
+initial status:    ceiling 0
+profile screenoff: ceiling 2
+profile unlock:    ceiling 0
+helper off/on:     ceiling 2 -> 0
+levels: 3 (lowest index 2)
+```
+
+The optional `mtk-gpu-dvfs` polling service is intentionally not enabled by
+default; the profile hooks are sufficient and avoid constant sysfs reads.
+
+The libhybris test programs are excluded from the cross build: LLD correctly
+rejects their unresolved optional gralloc symbols under
+`--no-allow-shlib-undefined`, and those test binaries are not installed into
+the image. Shipped libraries are unaffected.
+
+### Production `:0` switch and rollback
+
+After the strict bridge-off and config-only `:9` gates passed, the validated
+payload was copied into the live rootfs and `:0` was restarted once. The final
+`:0` check required:
+
+* `/var/log/Xorg.0.log` contains `drihybris initialized`, `glamor-hybris initialized`,
+  `[DRI2] Setup complete`, `DRI driver: hybris`, and
+  `GLX: Initialized DRI2 GL provider for screen 0`;
+* no `DRI2 disabled`, `Screen 0 is not DRI2 capable`, `DRISWRAST`, segfault,
+  or fatal XKB/Xorg message;
+* `glxinfo -B` as `user` reports `Accelerated: yes`, `direct rendering: Yes`,
+  `PowerVR Rogue GE8320`, and `OpenGL ES 3.2 build 1.13@5776728`;
+* no `llvmpipe`, `softpipe`, `swrast`, or `Software Rasterizer`;
+* `HYBRIS_GL_BRIDGE` unset or `0`;
+* `vulkaninfo --summary` reports `PowerVR Rogue GE8320` and DDK `1.13@5776728`.
+
+Final live status:
+
+```text
+Xorg mode: hwcomposer + glamor-hybris
+OpenGL vendor string: Imagination Technologies
+OpenGL renderer string: PowerVR Rogue GE8320
+OpenGL version string: OpenGL ES 3.2 build 1.13@5776728
+Accelerated: yes
+direct rendering: Yes
+deviceName = PowerVR Rogue GE8320
+driverInfo = 1.13@5776728
+NO_SOFTWARE_RENDERER
+```
+
+An earlier attempt failed because Xorg's setuid launch discarded the exported
+DRI2 environment. Adding `/etc/blossom/gpu.conf` fixed that. A separate restart
+then failed because the rootfs was completely full and `xkbcomp` could not write
+`/tmp/server-0.xkm`; removing old diagnostic copies from `/tmp` and the staged
+payload copy from `/root` restored ~620 MiB before the successful retry. The
+current rootfs has adequate free space.
+
+Recovery remains available:
+
+```bash
+/usr/local/bin/gpu-xorg-mode.sh fbdev   # restore the fbdev config immediately
+/usr/local/bin/gpu-rollback-production.sh  # restore the full pre-switch payload
+```
+
+At that earlier point the rollback script targeted
+`/root/gpu-prod-backup-20261129-124016`. It restored the previous Mesa `libGL`,
+removed the newly added GPU files, restored `99-phone.conf`, and restarted
+tinydm. The current rollback target is listed in the final checkpoint below.
+No eMMC device was touched; all validation images were loop-mounted read-only
+and the live rootfs copy is on the SD card.
+
+## Post-reboot display regression and panel-mode fix
+
+After the successful reboot-persistence test the user reported a visually
+doubled display and delayed Sxmo system-menu drawing on `:0`. A direct camera
+photo did not show two full X screens; `xrandr` reported only one screen/output.
+Rolling back to fbdev removed the duplicate immediately, confirming the HWC2
+presentation path as the cause.
+
+The HWC2 HAL reported a `720x1280` active config while the panel and fbdev
+console use `720x1600`. Presenting the 1280-high root texture into the 1600-high
+panel stretches/repeats rows and matches the doubled appearance. The DDX now
+accepts `HWC_FORCE_MODE=720x1600` from `/etc/blossom/gpu.conf`; it overrides the
+HWC-reported size before layer frame/source crop setup and also makes virtual
+display creation prefer the real panel size. After deploying the rebuilt DDX
+with a fresh backup, `:0` was switched back successfully and the user confirmed
+the duplicate display was gone.
+
+The menu still drew only its blue background until input, so
+`HWC_FORCE_CONTINUOUS=1` was enabled live. It presents a full frame on every
+timer tick instead of only when Xorg damage is recorded; the user confirmed the
+menu text now appears immediately. A related diagnostic,
+`HWC_SKIP_PRESENT_FENCE_WAIT=1`, remains off by default. The live config before
+this change is backed up at `/root/gpu-conf-backup-20261129-142853`.
+
+The validation harness now mounts a generated `/etc/blossom/gpu.conf` inside
+Xorg's private namespace, because the setuid server clears the environment and
+the live config is removed by rollback. Strict config-only `:9` gates pass with
+`HWC_FORCE_MODE=720x1600`, both with and without forced continuous present. The
+final gate with the production config default (`HWC_FORCE_CONTINUOUS=1`):
+
+```text
+width: 720 height: 1600
+Modeline "720x1600"x59.9
+Validation summary: glamor=1 bad_provider_lines=0 glx=1 vulkan=1
+```
+
+Live `:0` verification after enabling continuous present:
+
+```text
+Screen 0: 720x1600
+Xorg mode: hwcomposer + glamor-hybris
+direct rendering: Yes
+Accelerated: yes
+OpenGL renderer string: PowerVR Rogue GE8320
+deviceName = PowerVR Rogue GE8320
+```
+
+The load benchmark with continuous present produced `351.7 FPS` at 650 MHz with
+73% GPU utilisation; idle sat at the 400 MHz OPP. The full 5 GiB rootfs and the
+production payload were rebuilt again with the final config, and
+`scripts/verify-gpu-image.sh` passes. The matching DDX md5 is
+`893a7bc35496a7984e10e2f647847855`. Rollback now targets
+`/root/gpu-prod-backup-20261129-142254`; the staged payload copy was removed
+from the phone, leaving about 992 MiB free on the SD rootfs.
+
+The user then rebooted normally and confirmed **no duplicate display and no
+menu delay**. Post-reboot SSH verification showed a single `720x1600`
+`hwcomposer` output, `hwcomposer + glamor-hybris`, DRI2 GLX with the PowerVR
+renderer, and Vulkan on the GE8320 with no software renderer. This confirms the
+forced panel mode and continuous-present settings persist across boot.
+
+This state is frozen as the stable checkpoint recorded in
+[`RELEASE_CHECKPOINT.md`](RELEASE_CHECKPOINT.md), including artifact hashes,
+rollback targets, authoritative config values, and the deferred subsystem
+backlog.
+
+Current status matrix:
+
+| Subsystem | Status |
+|---|---|
+| Kernel PowerVR DDK + firmware | Working |
+| EGL/GLES offscreen benchmark | Working |
+| Xorg `fbdev` presentation | Working as recovery/default in generated images |
+| Accelerated GLX on `:9` | Validated bridge-off and config-only with real Android DDK strings, including forced `720x1600` panel mode and continuous present |
+| Accelerated GLX on `:0` / compositor | Enabled and verified with PVR GLX; user-confirmed no duplicate display and immediate menu drawing |
+| Mesa 26.1 DRI3/Zink | Unsupported on this PVR DDK: missing `VK_KHR_timeline_semaphore` and `VK_EXT_robustness2`/`nullDescriptor` |
+| HWC2 presentation | `validateDisplay()` bypass avoids a MediaTek HAL null dereference; `720x1280`→`720x1600` panel mismatch corrected and verified on `:0`; forced full-frame present fixes delayed override-redirect menus |
+| GPU DVFS policy | Live Sxmo screenoff/unlock hooks verified to clamp GED ceiling 2/0; helper available; polling service not enabled by default |
+| Vulkan on `:9` | Validated with the Android system loader and vendor PowerVR HAL; `vulkaninfo` reports the GE8320 and DDK `1.13@5776728` |
+| Vulkan on `:0` / compositor | Enabled and verified with the PowerVR GE8320 |
+
+The earlier zero-device result was a property-discovery issue, not a missing
+Vulkan HAL: instance creation succeeded while Android's loader could not see
+`ro.hardware.vulkan` through modern property APIs. The libhybris property
+whitelist above resolves the HAL and `vulkaninfo` exits 0 with the PowerVR
+device. The `libminisf` HWC message remains nonfatal and does not affect the
+validated GLX or Vulkan paths.

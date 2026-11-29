@@ -3,6 +3,16 @@
 # Xiaomi Redmi 9A (blossom / MT6765) runtime power profile
 # Optimizes standby power by migrating execution to Efficiency Cluster 1 (cpu4)
 
+GPU_HAL_DIR="${GPU_HAL_DIR:-/sys/kernel/ged/hal}"
+gpu_set_ceiling() {
+    [ -w "$GPU_HAL_DIR/custom_upbound_gpu_freq" ] || return 0
+    printf '%s\n' "$1" > "$GPU_HAL_DIR/custom_upbound_gpu_freq"
+}
+gpu_lowest_index() {
+    levels="$(cat "$GPU_HAL_DIR/total_gpu_freq_level_count" 2>/dev/null || echo 1)"
+    echo $((levels - 1))
+}
+
 case "$1" in
     screenoff|powersave)
         # 1. Bring efficiency core cpu4 online first
@@ -16,7 +26,10 @@ case "$1" in
             [ -w "/sys/devices/system/cpu/cpu$c/online" ] && echo 0 > "/sys/devices/system/cpu/cpu$c/online" 2>/dev/null
         done
         
-        # 4. Ensure Wi-Fi 802.11 power saving is enabled
+        # 4. Clamp the GPU to the lowest OPP while the display is off
+        gpu_set_ceiling "$(gpu_lowest_index)"
+
+        # 5. Ensure Wi-Fi 802.11 power saving is enabled
         iw dev wlan0 set power_save on 2>/dev/null || true
         ;;
     unlock|performance|normal)
@@ -29,5 +42,8 @@ case "$1" in
         for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
             [ -w "$g" ] && echo schedutil > "$g" 2>/dev/null
         done
+
+        # 3. Restore the GPU ceiling to the highest OPP
+        gpu_set_ceiling 0
         ;;
 esac

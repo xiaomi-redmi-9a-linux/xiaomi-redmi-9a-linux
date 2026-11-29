@@ -7,8 +7,10 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-ALPINE_VERSION="3.20.3"
-ALPINE_MIRROR="https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/aarch64"
+. "$SCRIPT_DIR/gpu-common.sh"
+
+ALPINE_VERSION="${ALPINE_VERSION:-3.24.0}"
+ALPINE_MIRROR="${ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/aarch64}"
 ALPINE_TAR="alpine-minirootfs-${ALPINE_VERSION}-aarch64.tar.gz"
 DOWNLOAD_URL="${ALPINE_MIRROR}/${ALPINE_TAR}"
 CACHE_DIR="/tmp/alpine_blossom_cache"
@@ -33,6 +35,14 @@ if [ ! -b "$TARGET_DEV" ]; then
 	echo "Error: '$TARGET_DEV' is not a valid block device." >&2
 	exit 1
 fi
+
+# Critical safety rule: never write to the phone's internal eMMC.
+case "$TARGET_DEV" in
+	/dev/mmcblk0|/dev/mmcblk0p*)
+		echo "CRITICAL ERROR: '$TARGET_DEV' is internal eMMC. Use only the external MicroSD (/dev/mmcblk1)." >&2
+		exit 1
+		;;
+esac
 
 # Safety guard: Prevent accidental overwrite of system disk
 ROOT_DEV="$(findmnt -n -o SOURCE / | sed -E 's/p?[0-9]+$//')"
@@ -93,6 +103,12 @@ mount "$PART_DEV" "$MOUNT_DIR"
 
 tar -xpf "$CACHE_DIR/$ALPINE_TAR" --numeric-owner -C "$MOUNT_DIR"
 
+gpu_provision_alpine_packages "$MOUNT_DIR"
+
+if [ "${STAGE_GPU_ASSETS:-1}" = "1" ]; then
+	"$SCRIPT_DIR/stage-gpu-assets.sh" "$MOUNT_DIR"
+fi
+
 # 6. Apply overlay files
 echo "[6/6] Applying device overlay..."
 if [ -d "$REPO_DIR/overlay" ]; then
@@ -109,8 +125,16 @@ chmod 755 "$MOUNT_DIR/usr/local/bin/mtk-fb-blank" 2>/dev/null || true
 chmod 755 "$MOUNT_DIR/usr/local/bin/nmcli" 2>/dev/null || true
 chmod 755 "$MOUNT_DIR/usr/share/sxmo/default_hooks/"*.sh 2>/dev/null || true
 chmod +x "$MOUNT_DIR/etc/local.d/"*.start 2>/dev/null || true
+chmod 755 "$MOUNT_DIR/etc/profile.d/"*.sh 2>/dev/null || true
+chmod 755 "$MOUNT_DIR/etc/init.d/mtk-gpu-dvfs" 2>/dev/null || true
+chmod 755 "$MOUNT_DIR/usr/local/bin/gpu-dvfs.sh" 2>/dev/null || true
+chmod 755 "$MOUNT_DIR/usr/local/bin/gpu-xorg-mode.sh" 2>/dev/null || true
 chmod +x "$MOUNT_DIR/home/user/.config/sxmo/hooks/"*.sh 2>/dev/null || true
 chmod 755 "$MOUNT_DIR/home/user/.xinitrc" 2>/dev/null || true
+if [ -f "$SCRIPT_DIR/check-gpu.sh" ]; then
+	cp -a "$SCRIPT_DIR/check-gpu.sh" "$MOUNT_DIR/usr/local/bin/check-gpu"
+	chmod 755 "$MOUNT_DIR/usr/local/bin/check-gpu"
+fi
 
 # Set nameserver for first boot internet
 echo "nameserver 1.1.1.1" > "$MOUNT_DIR/etc/resolv.conf"
