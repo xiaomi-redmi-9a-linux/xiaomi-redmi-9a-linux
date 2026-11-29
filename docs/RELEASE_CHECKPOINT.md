@@ -1,8 +1,9 @@
 # Stable Release Checkpoint — 2026-11-29
 
-This checkpoint records the current known-good state after the PowerVR/HWC
-presentation work. It is a documentation freeze only: no commits, pushes,
-flashing, or internal eMMC access were performed.
+This checkpoint records the known-good state after the PowerVR/HWC
+presentation work. The initial freeze was documentation-only; the later
+low-risk power and YouTube fixes are recorded in "Post-checkpoint updates"
+below. No flashing or internal eMMC access was performed.
 
 ## Scope
 
@@ -155,18 +156,50 @@ Free space on the SD rootfs after removing the staged payload copy was about
 
 ## Repository state
 
-Base commits at the time of this checkpoint:
+Current commits after the follow-up fixes:
 
 ```text
-xiaomi-redmi-9a-linux  3aac59e6bc6df1f978cdde1a1e907e10ef83994a
-libhybris              be314d446e9e4463d5122bb032263c9e427e862e
-kernel_xiaomi_blossom_linux  7d8c32e62c994bff48b303178f0e90353322c72a
+xiaomi-redmi-9a-linux       6435ca2b444cf0338bd7b94bb7a25bebc07538fa  (local, ahead of origin/main)
+libhybris                   d0f54ebbd0f992f877335f55b5ee5393b8f9a180  (synced to org)
+kernel_xiaomi_blossom_linux 0bc22a0253ab640b9a9bfd47189986248e9f5755  (origin/main in sync)
 ```
 
-All GPU work remains uncommitted in the working trees. `xiaomi-redmi-9a-linux`
-has modified and untracked GPU overlay/scripts/docs files; `libhybris` has
-modified bridge/EGL/GRalloc/Vulkan files plus the untracked Android 16 UI
-compat layer. No commit or push was made.
+`origin/main` for `xiaomi-redmi-9a-linux` is currently at
+`d6266438a0e5dab3f13242cba28c5c5bdda2027c`. The GPU/HWC payload files are
+committed and unchanged since the validated checkpoint.
+
+## Post-checkpoint updates
+
+Two low-risk follow-ups were applied after the GPU freeze without changing
+GPU/HWC presentation behavior.
+
+1. **Power policy alignment** (`d626643`): 30 s idle timeout, `nosuspend 0`
+   suspendable state, Wi-Fi `power_save on` across all writers, X11/dwm
+   authority over the sway profile, and corrected power docs. Details and A/B
+   measurements are in `docs/POWER_SAVING.md`.
+2. **YouTube playback** (`6435ca2`): repaired the broken `libvulkan.so.1`
+   symlink and added an X11-compatible `/usr/local/bin/play-hwvideo` shim that
+   uses `mpv --vo=xv` with an `--vo=x11` fallback. Details are in
+   `docs/YOUTUBE_PLAYBACK.md`.
+
+Final read-only validation after both updates:
+
+```text
+sxmo state: unlock (screenoff was observed during the idle cycle)
+SXMO_WM=dwm idle=30 suspendable=nosuspend 0
+Wi-Fi power save: on
+Xorg mode: hwcomposer + glamor-hybris
+direct rendering: Yes
+Accelerated: yes
+OpenGL renderer string: PowerVR Rogue GE8320
+SOFTWARE_RENDERER: NONE
+libvulkan.so / libvulkan.so.1 -> libvulkan.so.1.4.347
+play-hwvideo installed; mpv starts; YouTube search/extract/play path OK
+```
+
+`mpv --vo=gpu`/EGL still cannot initialize on this stack, so GPU-rendered
+YouTube playback is deliberately not claimed. XVideo/plain X11 playback is the
+supported path for now.
 
 ## Deferred backlog (documented, not worked on)
 
@@ -182,7 +215,8 @@ changed as part of this freeze.
    NMEA, and PVT requires proprietary `mnld`; only future options are listed.
 3. **True suspend** — `docs/SXMO_POWER_MANAGEMENT.md` documents `s2idle` watchdog
    lockups and a no-op `sxmo_suspend.sh`; current screenoff is CPU-offlining plus
-   framebuffer blanking, with about 69.4 mA standby.
+   framebuffer blanking, with about 75-80 mA standby in the recheck. See
+   `docs/POWER_SAVING.md`.
 4. **Camera/media** — no subsystem doc exists. `PROJECT.md` assigns it to
    `gst-droid/`; camera capture and codec paths still need on-device validation.
 5. **Wi-Fi power-saving policy** — resolved in the follow-up power audit: all
@@ -194,6 +228,10 @@ changed as part of this freeze.
 7. **Network documentation drift** — `docs/network.md` mentions DHCP but the
    actual `overlay/etc/network/interfaces` uses static `192.168.1.81`; the
    `nmcli` shim is Wi-Fi-only.
+8. **GPU video playback** — `mpv --vo=gpu --gpu-context=x11egl` cannot initialize
+   EGL/GL on this stack. Sxmo YouTube playback uses XVideo/plain X11 output;
+   hardware decode via the old Wayland-only `droidvdec` wrapper is not ported.
+   See `docs/YOUTUBE_PLAYBACK.md`.
 
 ## Freeze instruction
 
@@ -201,3 +239,8 @@ Treat this as the stable checkpoint. Future work should start from this state
 and should not alter GPU/HWC behavior unless a new regression appears. If
 presentation or menu drawing regresses, first compare against the authoritative
 config above and the rollback targets before changing source.
+
+The post-checkpoint power and YouTube updates do not change this rule. Keep
+`HYBRIS_GL_BRIDGE`, DRI3/Zink, and the GPU polling service off; keep `mpv` on
+XVideo/plain X11 output until a separate GPU-playback experiment is explicitly
+approved.
