@@ -2,4 +2,6 @@
 echo 0 > /sys/class/vtconsole/vtcon1/bind 2>/dev/null || true
 echo s2idle > /sys/power/mem_sleep 2>/dev/null || true
 echo 3 4 1 7 > /proc/sys/kernel/printk
-iw wlan0 set power_save off 2>/dev/null || true
+# Validated battery policy: keep 802.11 power saving enabled.  The old
+# "off" workaround caused wake latency and is no longer needed.
+iw dev wlan0 set power_save on 2>/dev/null || true

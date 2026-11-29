@@ -45,5 +45,8 @@ case "$1" in
 
         # 3. Restore the GPU ceiling to the highest OPP
         gpu_set_ceiling 0
+
+        # 4. Keep the validated battery policy consistent after resume
+        iw dev wlan0 set power_save on 2>/dev/null || true
         ;;
 esac

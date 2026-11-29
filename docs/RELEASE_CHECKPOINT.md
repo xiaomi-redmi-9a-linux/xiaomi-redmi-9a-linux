@@ -185,9 +185,9 @@ changed as part of this freeze.
    framebuffer blanking, with about 69.4 mA standby.
 4. **Camera/media** — no subsystem doc exists. `PROJECT.md` assigns it to
    `gst-droid/`; camera capture and codec paths still need on-device validation.
-5. **Wi-Fi power-saving policy** — `docs/display-power.md` requires
-   `power_save off`, while `docs/SXMO_POWER_MANAGEMENT.md` and some power hooks
-   enable it on screenoff. Reconcile with wake-latency/CONSYS tests.
+5. **Wi-Fi power-saving policy** — resolved in the follow-up power audit: all
+   writers now use `power_save on`. See `docs/POWER_SAVING.md` for the A/B
+   latency, packet-loss, and CONSYS log results.
 6. **Rotation/external presentation** — `docs/sensors.md` says runtime `xrandr`
    rotation is unsupported with `xf86-video-fbdev`; physical HWC probing and
    generic desktop GLX compositors remain outside the validated path.

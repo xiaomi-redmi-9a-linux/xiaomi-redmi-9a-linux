@@ -27,29 +27,41 @@ Managed via `doas` permissions in `/etc/doas.d/blossom_power.conf`:
 ```sh
 #!/bin/sh
 # Xiaomi Redmi 9A (blossom / MT6765) runtime power profile
+GPU_HAL_DIR="${GPU_HAL_DIR:-/sys/kernel/ged/hal}"
+gpu_set_ceiling() {
+    [ -w "$GPU_HAL_DIR/custom_upbound_gpu_freq" ] || return 0
+    printf '%s\n' "$1" > "$GPU_HAL_DIR/custom_upbound_gpu_freq"
+}
+gpu_lowest_index() {
+    levels="$(cat "$GPU_HAL_DIR/total_gpu_freq_level_count" 2>/dev/null || echo 1)"
+    echo $((levels - 1))
+}
 
 case "$1" in
     screenoff|powersave)
-        # Drop CPU governor to powersave (clamps to 900MHz minimum clock)
-        for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
-            [ -w "$g" ] && echo powersave > "$g" 2>/dev/null
-        done
-        # Power down BIG cluster (cpu4-7) and 3 LITTLE cores (cpu1-3)
-        for c in 1 2 3 4 5 6 7; do
+        # Bring efficiency core cpu4 online, clamp it with powersave,
+        # then offline all performance cores and the other efficiency cores.
+        [ -w /sys/devices/system/cpu/cpu4/online ] && echo 1 > /sys/devices/system/cpu/cpu4/online
+        [ -w /sys/devices/system/cpu/cpu4/cpufreq/scaling_governor ] &&
+            echo powersave > /sys/devices/system/cpu/cpu4/cpufreq/scaling_governor
+        for c in 0 1 2 3 5 6 7; do
             [ -w "/sys/devices/system/cpu/cpu$c/online" ] && echo 0 > "/sys/devices/system/cpu/cpu$c/online" 2>/dev/null
         done
-        # Ensure Wi-Fi 802.11 power saving is enabled
+        # Clamp the GPU to the lowest OPP while the display is off.
+        gpu_set_ceiling "$(gpu_lowest_index)"
+        # Keep Wi-Fi 802.11 power saving enabled.
         iw dev wlan0 set power_save on 2>/dev/null || true
         ;;
     unlock|performance|normal)
-        # Bring all cores (cpu1-7) back online
-        for c in 1 2 3 4 5 6 7; do
+        # Bring all 8 cores back online and restore schedutil.
+        for c in 0 1 2 3 5 6 7; do
             [ -w "/sys/devices/system/cpu/cpu$c/online" ] && echo 1 > "/sys/devices/system/cpu/cpu$c/online" 2>/dev/null
         done
-        # Restore CPU governor to schedutil for snappy UI responsiveness
         for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
             [ -w "$g" ] && echo schedutil > "$g" 2>/dev/null
         done
+        gpu_set_ceiling 0
+        iw dev wlan0 set power_save on 2>/dev/null || true
         ;;
 esac
 ```
@@ -61,7 +73,7 @@ esac
   - Turns display off (`sxmo_wm.sh display off`) and blanks `/dev/fb0`
   - Disables touchscreen input events (`sxmo_wm.sh inputevent touchscreen off`)
   - **Pause X11 Idle Pollers:** Sends `SIGSTOP` (`pkill -STOP`) to `autocutsel` and `conky` so X11 clipboard polling and desktop clock redraws do not wake `cpu4` while the display is off.
-  - **On-Demand Daemons:** `mtk-sensor-proxy` keeps SCP hardware sensors disabled (`0 Hz` `SCP A IPC2HOST`) when unclaimed, `nmcli device monitor` blocks on `iw event`, and `mtk-bt-bridge` / `mtk-wmt-loader` block via `poll(..., -1)` with a signal self-pipe—bringing quiet screen-off discharge current down to **~69.4 mA** (from ~105–115 mA).
+  - **On-Demand Daemons:** `mtk-sensor-proxy` keeps SCP hardware sensors disabled (`0 Hz` `SCP A IPC2HOST`) when unclaimed, `nmcli device monitor` blocks on `iw event`, and `mtk-bt-bridge` / `mtk-wmt-loader` block via `poll(..., -1)` with a signal self-pipe—bringing quiet screen-off discharge current down to **~75-80 mA** in the 2026-11-29 recheck (previously documented as ~69.4 mA; screen-on is ~215-340 mA).
   - **No Unnecessary Timer Loops:** Removed the default upstream 2-second periodic notification LED breathing loop (Redmi 9A hardware has no notification LEDs), keeping the CPU in pure low-power WFI/MCDI idle.
   - **Bluetooth Smart Idle:** If Bluetooth is enabled but no devices are connected, the controller is powered down, saving **~66 mA continuous current**.
 

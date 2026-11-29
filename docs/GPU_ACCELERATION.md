@@ -115,11 +115,19 @@ Confirmed via kernel statistics during rendering:
 
 ## 6. Environment Configuration
 
-File: [`linux/overlay/etc/profile.d/01-hybris-gpu.sh`](file:///media/primaryHdd/Coding/Android/kernel_xiaomi_blossom_linux/linux/overlay/etc/profile.d/01-hybris-gpu.sh):
-```bash
-export EGL_PLATFORM=fbdev
-export HYBRIS_EGLPLATFORM=fbdev
+File: [`overlay/etc/profile.d/01-hybris-gpu.sh`](../overlay/etc/profile.d/01-hybris-gpu.sh):
+```sh
+export EGL_PLATFORM=hwcomposer
+export HYBRIS_EGLPLATFORM=hwcomposer
+export HWC_ENABLE_DRI2=1
+export HWC_DRI2_DRIVER=hybris
+export HWC_ENABLE_DRI3=0
+export HYBRIS_GRALLOC_VERSION=1
 ```
+
+Generated images still boot with the `fbdev` recovery driver. The live `:0`
+session uses `hwcomposer + glamor-hybris`; see [`RELEASE_CHECKPOINT.md`](RELEASE_CHECKPOINT.md)
+for the validated production configuration.
 
 ---
 

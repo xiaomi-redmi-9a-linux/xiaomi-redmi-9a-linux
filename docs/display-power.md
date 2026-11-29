@@ -4,7 +4,7 @@
 
 * **Panel:** HD+ 720 x 1600 @ 60Hz (Novatek NT36572 / DJN LCM).
 * **Driver:** MediaTek Framebuffer (`mtkfb`) + Primary Display engine (`videox/primary_display.c`).
-* **Server:** Xorg X11 with `fbdev` driver and `dwm` (Dynamic Window Manager via Sxmo).
+* **Server:** Xorg X11 with `dwm` (Dynamic Window Manager via Sxmo). Generated images boot with the `fbdev` recovery driver; the live `:0` session uses `hwcomposer + glamor-hybris`.
 
 ---
 
@@ -28,7 +28,7 @@ Sxmo uses `bonsaid` (Bonsai daemon) to handle hardware button transitions from e
 * In [`kernel/power/suspend.c`](file:///media/primaryHdd/Coding/Android/kernel_xiaomi_blossom_linux/kernel/power/suspend.c):
   Set `mem_sleep_default = PM_SUSPEND_TO_IDLE;`. On MT6765, hardware `deep` suspend delegates powerdown to MediaTek's proprietary SPM/SSPM firmware which relies on Android-specific Netlink daemons. Without them, prolonged `deep` sleep cuts power to the AP and ignores power key interrupts (Sleep of Death).
 * In [`overlay/etc/local.d/02-power.start`](../overlay/etc/local.d/02-power.start):
-  Explicitly sets `echo s2idle > /sys/power/mem_sleep` and ensures Wi-Fi power saving is disabled (`iw wlan0 set power_save off`). Leaving Wi-Fi `power_save on` on MT6631 SDIO caused ~700ms ping latency, packet drops, and CONSYS clock verification failures (`0x18007000(0x50001)`) upon wake.
+  Explicitly sets `echo s2idle > /sys/power/mem_sleep` and keeps Wi-Fi power saving enabled (`iw dev wlan0 set power_save on`). The earlier `off` workaround for ~700ms wake latency and CONSYS clock failures is no longer used; see [`POWER_SAVING.md`](POWER_SAVING.md) for the current A/B result.
 * In [`overlay/usr/bin/sxmo_deviceprofile_mediatek,MT6765.sh`](../overlay/usr/bin/sxmo_deviceprofile_mediatek,MT6765.sh):
   - `export SXMO_SUSPENDABLE_STATES="none"`: Disables calling `rtcwake -m mem` (`s2idle`) on screenoff. In native Linux without Android SPM daemons, kernel `s2idle` cycles cause display CMDQ hangs and CONNSYS clock crashes after ~5 minutes. Blanking via `mtk-fb-blank off` turns off LCM panel power and suspends touch (`nvt_ts_suspend`) while keeping the CPU responsive for instant (0.1s) wakeups with zero Sleep of Death.
   - `export SXMO_NO_MODEM="1"`: Prevents spurious "Modem crashed! 30s recovery" alerts and 30-second wakelock loops on wakeup until MTK CCCI cellular drivers are ported.
@@ -56,9 +56,9 @@ MediaTek's vendor driver historically relied on an Android daemon (`fuelgauged`)
 ### 1. Automatic Screen Off (`idle_locker`)
 The `idle_locker` background job runs under Sxmo:
 ```sh
-sxmo_idle.sh -w timeout "${SXMO_UNLOCK_IDLE_TIME:-15}" "sxmo_state.sh idle"
+sxmo_idle.sh -w timeout "${SXMO_UNLOCK_IDLE_TIME:-30}" "sxmo_state.sh idle"
 ```
-After 15 seconds (configured via `SXMO_UNLOCK_IDLE_TIME=15` in the hardware profile) of user touch/button inactivity:
+After 30 seconds (configured via `SXMO_UNLOCK_IDLE_TIME=30` in the hardware profile) of user touch/button inactivity:
 1. `sxmo_state.sh idle` transitions system state from `unlock` to `screenoff`.
 2. `sxmo_hook_screenoff.sh` calls `mtk-fb-blank off` to turn off LCM power and touch controller.
 3. MediaTek's display driver releases the kernel-level `pri_disp_wakelock`.
@@ -67,15 +67,15 @@ After 15 seconds (configured via `SXMO_UNLOCK_IDLE_TIME=15` in the hardware prof
 Configured in [`overlay/usr/bin/sxmo_deviceprofile_mediatek,MT6765.sh`](../overlay/usr/bin/sxmo_deviceprofile_mediatek,MT6765.sh):
 ```sh
 export SXMO_SUSPENDABLE_STATES="nosuspend 0"
-export SXMO_UNLOCK_IDLE_TIME="120"
+export SXMO_UNLOCK_IDLE_TIME="30"
 ```
 * **Elimination of `rtcwake -m mem` (Kernel Suspend):** On MT6765 native Linux, invoking `rtcwake -m mem` puts the SoC into `s2idle` which desynchronizes the display CMDQ engine and crashes the CONNSYS hardware clock on wakeup (`connsys clock check fail 0x18007000(0x50001)`). 
 * To prevent this permanently:
   1. `superctl start sxmo_autosuspend` is disabled in [`sxmo_hook_start.sh`](../overlay/usr/share/sxmo/default_hooks/sxmo_hook_start.sh).
   2. [`sxmo_suspend.sh`](../overlay/usr/bin/sxmo_suspend.sh) is replaced with an immediate `exit 0` no-op.
-  3. `~/.cache/sxmo/sxmo.nosuspend` is touched to block any residual suspend attempts.
-  4. `SXMO_SUSPENDABLE_STATES="nosuspend 0"` ensures `sxmo_state.sh` recognizes screenoff as non-suspendable without entering BusyBox ash `shift 2` loops.
-* **Idle Power Profile:** When entering screenoff, `mtk-fb-blank off` powers down the LCM panel, shuts off the backlight to 0W, and puts the Novatek touchscreen to sleep (`nvt_ts_suspend`). The CPU drops to 800MHz idle governor minimums. Wakeup on physical power button is instantaneous (0.1s) with zero Sleep of Death.
+  3. `SXMO_SUSPENDABLE_STATES="nosuspend 0"` leaves the state unmatched in `sxmo_state.sh:22-58`, which stops the idle suspender and takes an infinite `sxmo_not_suspendable` wakelock instead of arming a 5-second suspend timer. Do **not** use `none 0`: the local `sxmo_state.sh:19` maps it back to `screenoff 5`.
+  4. The screenoff profile keeps only `cpu4` online with the `powersave` governor and clamps the GED GPU ceiling to the lowest OPP.
+* **Idle Power Profile:** When entering screenoff, `mtk-fb-blank off` powers down the LCM panel, shuts off the backlight to 0W, and puts the Novatek touchscreen to sleep (`nvt_ts_suspend`). The CPU retains `cpu4` at the 400 MHz OPP under `powersave`, and the GPU is clamped to 400 MHz. Wakeup on physical power button is instantaneous (0.1s) with zero Sleep of Death.
 
 ---
 
