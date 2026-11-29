@@ -204,6 +204,9 @@ cp -a "$SRC_DIR/glamor-hybris/src/glamor.h" \
 # rather than the tracked source so the source clone stays pristine.
 rm -rf "$BUILD_DIR/xf86-video-hwcomposer"
 cp -a "$SRC_DIR/xf86-video-hwcomposer" "$BUILD_DIR/xf86-video-hwcomposer"
+# The build tree is generated and patched below; keeping the copied .git makes
+# editors report it as a second repository with uncommitted changes.
+rm -rf "$BUILD_DIR/xf86-video-hwcomposer/.git"
 cd "$BUILD_DIR/xf86-video-hwcomposer"
 sed -i 's/test x\$enable_glamor = xyes/test x$enable_glamor_hybris = xyes/' configure.ac
 NOCONFIGURE=1 ./autogen.sh
