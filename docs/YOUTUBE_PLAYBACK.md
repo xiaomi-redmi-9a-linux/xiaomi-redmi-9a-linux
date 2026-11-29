@@ -149,6 +149,53 @@ libhybris ICD; this was already true for both the old and new loader and is
 separate from the validated `:9` Android-loader Vulkan path documented in
 `GPU_ACCELERATION.md`.
 
+## Public workaround review (2026-11-29)
+
+Public mpv, libhybris, Droidian, and mpv-android workarounds were reviewed
+before making any further stack changes. None provide a safer or better
+replacement for the current playback-side fix:
+
+* [mpv#16743](https://github.com/mpv-player/mpv/issues/16743) confirms the
+  maintainer position that mpv does not choose the YouTube format and users
+  must supply a custom format string. The applied 1080p H.264/VP9 cap is that
+  fix.
+* [mpv#9351](https://github.com/mpv-player/mpv/issues/9351) discusses the old
+  `--enable-gl-x11` GLX workaround. A temporary mpv `0.33.1` legacy-GLX build
+  was already tested here: it rendered frames but did not present them on the
+  physical panel. It was not installed.
+* [libhybris#368](https://github.com/libhybris/libhybris/issues/368) used an
+  old `LIBGLESV2=` / PowerVR HWC-test environment for SGX-era hardware and was
+  closed after that library path was identified as wrong. It does not apply to
+  the validated GE8320 DDK `1.13` stack or to mpv X11 playback.
+* [mpv-android#670](https://github.com/mpv-android/mpv-android/issues/670) and
+  [mpv-android#1088](https://github.com/mpv-android/mpv-android/issues/1088)
+  concern Android `MediaCodec`/Surface output on vendor builds. They are not
+  desktop mpv paths, and the newer report is vendor-specific and labelled
+  `can't fix`.
+* The [mpv Vulkan video guide](https://github.com/mpv-player/mpv/discussions/13909)
+  requires a working `x11vk` context and Vulkan video-decode driver support.
+  The local `x11vk` mpv probe found no suitable GPU context.
+* [pkgforge mpv-AppImage#19](https://github.com/pkgforge-dev/mpv-AppImage/issues/19)
+  is about bundling Mesa/Vulkan libraries into a glibc AppImage. It does not
+  solve the libhybris/HWC X11 path and would conflict with the rule against
+  replacing installed libraries.
+* [Droidian 99](https://github.com/droidian-images/droidian/releases/tag/droidian/99)
+  and [Droidian gst-droid](https://github.com/droidian/gst-droid) use a
+  wlroots/hwcomposer stack with `droidmedia`-based `gst-droid` hardware
+  decode. The local `droidvdec` element is not installed, and a direct
+  `droidmedia` pipeline previously failed with `eglDestroySyncKHR` plus a TLS
+  assertion.
+* [gemian/libhybris](https://github.com/gemian/libhybris) includes an X11 EGL
+  platform implementation, and
+  [termux-gfx-wrapper](https://github.com/tareksander/termux-gfx-wrapper)
+  wraps EGL for Android-backed X11. Both are real projects, but using them
+  would require changing or replacing the libhybris/EGL provider, so they are
+  excluded by the frozen GPU/HWC checkpoint.
+
+Conclusion: keep `play-hwvideo` on XVideo/plain X11 with the format cap. Do
+not change libEGL, Xorg, HWC, `gpu.conf`, or installed GPU libraries for
+YouTube playback.
+
 ## Rollback
 
 Restore the old symlinks from the backup if needed:
