@@ -186,6 +186,14 @@ GPU/HWC presentation behavior.
    were not presented on the panel, even after a temporary Xorg-mode switch and
    a DPMS refresh. No runtime or image changes were adopted; see
    `docs/GPU_PLAYBACK.md`.
+4. **Wayland/`android_wlegl` probe** (documentation only): an isolated sway
+   probe imported gralloc buffers and rendered with real PowerVR through mpv,
+   with no Wayland buffer/protocol errors. The `wl2fb` framebuffer bridge still
+   produced visible panel flicker, including after removing a duplicate probe
+   session and lowering playback to 640x360. `FBIO_WAITFORVSYNC` is unsupported,
+   so no framebuffer-level sync fix is available; a DRM/HWC-aware presenter would
+   be required. All probe files and processes were removed; XVideo/plain X11
+   remains production. See `docs/GPU_PLAYBACK.md`.
 
 Final read-only validation after both updates:
 
@@ -243,9 +251,11 @@ changed as part of this freeze.
    `x11egl` context cannot get a display. A temporary mpv 0.33.1 legacy-GLX
    build rendered through `PowerVR Rogue GE8320` and updated X/`fbdev` memory,
    but the frames were not presented on the panel, including after an Xorg-mode
-   switch and DPMS refresh. Standalone EGL/PowerVR works; `droidvdec` is not
-   installed. Sxmo YouTube playback stays on XVideo/plain X11. See
-   `docs/GPU_PLAYBACK.md`.
+   switch and DPMS refresh. An isolated Wayland/`android_wlegl` probe did import
+   gralloc buffers and render with PowerVR, but `wl2fb` presentation flickered;
+   `FBIO_WAITFORVSYNC` is unsupported, so a vsync-correct DRM/HWC presenter would
+   be needed. Standalone EGL/PowerVR works; `droidvdec` is not installed. Sxmo
+   YouTube playback stays on XVideo/plain X11. See `docs/GPU_PLAYBACK.md`.
 
 ## Freeze instruction
 
@@ -258,5 +268,6 @@ The post-checkpoint power and YouTube updates do not change this rule. Keep
 `HYBRIS_GL_BRIDGE`, DRI3/Zink, and the GPU polling service off; keep `mpv` on
 XVideo/plain X11 output. The EGL playback path remains blocked without new
 platform code. A legacy-GLX mpv 0.33.1 probe rendered but did not present frames
-on the panel, so it is documented only and is not grounds for changing
-`gpu.conf`, HWC env vars, or the GLX stack.
+on the panel, and an isolated Wayland/`android_wlegl` probe rendered through
+real PowerVR but flickered at the `wl2fb` presentation stage. Both are documented
+only and are not grounds for changing `gpu.conf`, HWC env vars, or the GLX stack.

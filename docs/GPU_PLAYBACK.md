@@ -3,11 +3,14 @@
 A bounded, non-persistent experiment to see whether Sxmo/YouTube playback can use
 the validated PowerVR stack for rendering or decoding instead of XVideo/X11.
 
-**Result: neither EGL nor legacy GLX provides usable GPU playback here.** The
-EGL path is blocked by a missing X11 platform module. A temporary mpv 0.33.1
-build with `--gpu-context=x11` initialized the PowerVR renderer and wrote video
-frames into X memory/`/dev/fb0`, but those frames were never presented on the
-physical panel. XVideo/plain X11 remains the only visible playback path.
+**Result: neither EGL nor legacy GLX provides usable GPU playback here, and the
+isolated Wayland/`android_wlegl` fallback renders but does not present stably.**
+The EGL/X11 path is blocked by a missing X11 platform module. A temporary mpv
+0.33.1 build with `--gpu-context=x11` initialized the PowerVR renderer and wrote
+video frames into X memory/`/dev/fb0`, but those frames were never presented on
+the physical panel. A later isolated sway probe successfully imported gralloc
+buffers and rendered with PowerVR, but the `wl2fb` framebuffer bridge produced
+visible flicker. XVideo/plain X11 remains the only production playback path.
 No persistent changes were made and the frozen GPU/HWC checkpoint is intact.
 
 ## What fails
@@ -142,6 +145,55 @@ MPlayer's `-vo gl`/`-vo gl2` and `glxgears` remain unusable on this stack becaus
 desktop OpenGL fixed-function symbols (`glLightfv`, `glNewList`, etc.) are absent
 from the GLES-only `libGL.so.1.2.0`.
 
+## Isolated Wayland + `android_wlegl` probe (temporary)
+
+Because this libhybris fork ships `eglplatform_wayland.so`, a second bounded
+probe tried sway `1.12-rc3` with libhybris's `server_wlegl` global and a
+source-built mpv. Everything was kept under `/tmp`; the installed libEGL, Xorg,
+HWC, sway, and wlroots files were not replaced.
+
+A small `LD_PRELOAD` shim called `hybris_gralloc_initialize(0)` and
+`server_wlegl_create()` from `wl_display_create()`. Sway was copied to
+`/tmp/sway-test` because `/usr/bin/sway` has `cap_sys_nice=ep`, which makes musl
+ignore `LD_PRELOAD`. A second shim registered an `android_wlegl` buffer resource
+interface with the installed wlroots `0.20.2`, wrapping `server_wlegl_buffer`
+handles and using `hybris_gralloc_lock()`/`unlock()` so the pixman renderer could
+read them. A full patched wlroots build was attempted but abandoned because the
+device lacks the dev packages needed to rebuild the ABI features sway expects
+(libseat, libinput, libdisplay-info, xwayland, etc.).
+
+With the shims, the previous `unknown buffer type` / Wayland protocol error was
+gone and mpv looped continuously:
+
+```text
+GLOBAL android_wlegl version=2
+EGL_VERSION=1.4 build 1.13@5776728
+GL_VENDOR=Imagination Technologies
+GL_RENDERER='PowerVR Rogue GE8320'
+VO: Description: Shader-based GPU Renderer
+```
+
+The buffers were verified as `HAL_PIXEL_FORMAT_RGBA_8888` (`0x1`), `1280x720`
+with stride `1280`, mapped to `DRM_FORMAT_ABGR8888`; that mapping is correct for
+little-endian RGBA data. At 720p mpv dropped roughly 250 frames per 15 s loop.
+
+Panel presentation was not acceptable: video was visible, but flickered
+persistently. An early duplicate probe session was found with two
+sway/`wl2fb` instances both writing `/dev/fb0`; after cleaning that up, flicker
+remained. Lowering mpv to `640x360` with `--framedrop=no` removed mpv's dropped
+frames but not the flicker.
+
+`wl2fb` captures screencopy frames and calls `FBIOPAN_DISPLAY` from a pthread
+without waiting for panel vsync. It measured about 61 fps while the HWC panel
+mode is about 59.94 Hz. `FBIO_WAITFORVSYNC` returns `EINVAL` on `/dev/fb0`, so
+there is no simple framebuffer-level sync fix. A correct fix would need a
+DRM/HWC-aware presenter with vsync/page-flip events; that is outside the frozen
+GPU/HWC checkpoint and was not attempted.
+
+Conclusion: this path can import gralloc buffers and render with real PowerVR,
+but `wl2fb` presentation is not stable enough for playback. Keep XVideo/plain X11
+as production.
+
 ## Other paths tried (all negative)
 
 * `--opengl-es=yes`, `--gpu-api=opengl`, `EGL_PLATFORM=x11|surfaceless`,
@@ -173,6 +225,7 @@ GLX path and produced frames, but presentation to the panel still failed.
 mpv --vo=xv                         (current play-hwvideo default; visibly works)
 mpv --vo=x11                        (fallback)
 mpv 0.33.1 --vo=gpu --gpu-context=x11 (temporary probe: renders, not visible)
+mpv + isolated sway/android_wlegl (temporary probe: renders, panel flickers)
 Xorg mode: hwcomposer + glamor-hybris
 direct rendering: Yes, Accelerated: yes
 OpenGL renderer: PowerVR Rogue GE8320
@@ -187,7 +240,9 @@ OpenGL renderer: PowerVR Rogue GE8320
 2. Patch mpv to fall back to `eglGetDisplay(EGL_DEFAULT_DISPLAY)` when the
    platform lookup fails (requires rebuilding mpv).
 3. Use the Wayland/sway fallback, where libhybris does ship
-   `eglplatform_wayland.so`; this was explicitly deferred.
+   `eglplatform_wayland.so`; this was tested in isolation. Buffer import and
+   PowerVR rendering work, but `wl2fb` presentation flickers. A fix would need a
+   vsync-correct DRM/HWC presenter, not an mpv-only change.
 4. Investigate why GLX/DRI2 framebuffer updates are not presented on the panel
    while XVideo is. This would require deeper HWC/fbdev work and is outside the
    frozen GPU/HWC checkpoint.
@@ -199,12 +254,14 @@ produce visible playback and is not a reason to alter the validated stack.
 ## Cleanup / safety
 
 All probes were non-persistent: the temporary Alpine 3.14 root, mpv source,
-compiled binaries, runtime-library symlink tree, streams, screenshots, and logs
-were removed from `/tmp`; the temporary Xorg-mode backup was removed after the
-validated mode was restored. No library, service, or permanent config files were
-changed, and no image was built or flashed. The installed package count returned
-to `841`, `play-hwvideo` still uses XVideo/plain X11, and the final GPU gate and
-Sxmo state were re-verified:
+compiled binaries, runtime-library symlink tree, streams, screenshots, logs,
+Wayland EGL library tree, `android_wlegl` shims, patched wlroots source/build,
+and copied sway binary were removed from `/tmp`; all probe processes were
+stopped, including the accidental duplicate sway/`wl2fb` pair. The temporary
+Xorg-mode backup was removed after the validated mode was restored. No library,
+service, or permanent config files were changed, and no image was built or
+flashed. The installed package count returned to `841`, `play-hwvideo` still uses
+XVideo/plain X11, and the final GPU gate and Sxmo state were re-verified:
 
 ```text
 Xorg mode: hwcomposer + glamor-hybris
