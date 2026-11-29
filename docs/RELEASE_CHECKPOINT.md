@@ -169,8 +169,8 @@ checkpoint.
 
 ## Post-checkpoint updates
 
-Two low-risk follow-ups were applied after the GPU freeze without changing
-GPU/HWC presentation behavior.
+Low-risk follow-ups were applied after the GPU freeze without changing GPU/HWC
+presentation behavior.
 
 1. **Power policy alignment** (`d626643`): 30 s idle timeout, `nosuspend 0`
    suspendable state, Wi-Fi `power_save on` across all writers, X11/dwm
@@ -195,7 +195,12 @@ GPU/HWC presentation behavior.
    be required. All probe files and processes were removed; XVideo/plain X11
    remains production. See `docs/GPU_PLAYBACK.md`.
 
-Final read-only validation after both updates:
+5. **Orphaned Sxmo daemon cleanup**: added a guarded `xinit` hook that removes
+   detached `superd` trees from previous X sessions before starting a new one.
+   A restart test confirmed one live daemon with the current session D-Bus
+   address. Details are in `docs/POWER_SAVING.md`.
+
+Final read-only validation after these updates:
 
 ```text
 sxmo state: unlock (screenoff was observed during the idle cycle)

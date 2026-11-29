@@ -3,6 +3,10 @@
 
 dbus-update-activation-environment DISPLAY XDG_CURRENT_DESKTOP
 
+# Remove detached superd trees left by previous X sessions.
+[ -x /usr/local/bin/sxmo-cleanup-orphaned-superd.sh ] &&
+	/usr/local/bin/sxmo-cleanup-orphaned-superd.sh
+
 # Set default volume to 70% once sound daemon starts
 (
 	for i in $(seq 1 10); do

@@ -83,7 +83,40 @@ forces `SXMO_WM=dwm` when `dwm` is running:
 overlay/etc/profile.d/zz-sxmo-x11.sh
 ```
 
-### 4. Changes deliberately not made
+### 4. Orphaned Sxmo daemon trees
+
+A later live audit found three `superd` daemon-manager trees: one from the live
+X session and two orphaned by earlier Xorg restarts. `sxmo_hook_start.sh` starts
+`superd` through `sxmo_jobs.sh start daemon_manager superd`, which uses
+`setsid` to detach it. An orderly shutdown is handled by `sxmo_init.sh`, whose
+trap calls `sxmo_jobs.sh stop all` before `sxmo_hook_stop.sh` removes runtime
+files. The GPU-probe restarts killed the session abruptly, so that trap did not
+run or could not find the detached daemon after `XDG_RUNTIME_DIR` was
+recreated. The next session therefore started another daemon manager while the
+old one kept running. Each leftover tree also keeps duplicate PipeWire,
+WirePlumber, bonsai, gesture, sound, battery, network, notification, and `xob`
+processes.
+
+A guarded startup cleanup was added:
+
+```text
+overlay/usr/local/bin/sxmo-cleanup-orphaned-superd.sh
+overlay/home/user/.config/sxmo/xinit
+```
+
+The guard runs before `sxmo_hook_start.sh &`. It exits when
+`DBUS_SESSION_BUS_ADDRESS` is empty, skips any `superd` whose D-Bus address
+matches the current session, and removes only orphaned trees by parent chain
+and session ID (`TERM`, then `KILL` if needed). The Sxmo `configversion` header
+in `xinit` was left unchanged.
+
+Two orphaned trees were removed from the live system, reducing user processes
+by roughly 42. A controlled Xorg restart test then left the old `superd`
+running on purpose; the new session removed it and started exactly one
+replacement with a D-Bus address matching the live `dwm` process. No process
+still held the old session's D-Bus address.
+
+### 5. Changes deliberately not made
 
 * Statusbar periodics are still left running; pausing them showed no meaningful
   current reduction.
@@ -99,6 +132,8 @@ overlay/usr/bin/sxmo_deviceprofile_mediatek,MT6765.sh
 overlay/usr/bin/blossom_power_profile.sh
 overlay/etc/local.d/02-power.start
 overlay/etc/profile.d/zz-sxmo-x11.sh       (new)
+overlay/usr/local/bin/sxmo-cleanup-orphaned-superd.sh (new)
+overlay/home/user/.config/sxmo/xinit
 docs/display-power.md
 docs/SXMO_POWER_MANAGEMENT.md
 docs/GPU_ACCELERATION.md
@@ -118,6 +153,7 @@ was also restored to the overlay behavior. Originals were backed up to:
 
 ```text
 /root/power-patch-backup-20261129-101259
+/root/sxmo-xinit-backup-power-guard
 ```
 
 To roll back the live files only:
@@ -132,9 +168,12 @@ cp -a /root/power-patch-backup-20261129-101259/02-power-start \
 cp -a /root/power-patch-backup-20261129-101259/sxmo-state \
     /usr/bin/sxmo_state.sh
 rm -f /etc/profile.d/zz-sxmo-x11.sh
+cp -a /root/sxmo-xinit-backup-power-guard /home/user/.config/sxmo/xinit
+rm -f /usr/local/bin/sxmo-cleanup-orphaned-superd.sh
 ```
 
-No generated rootfs image was rebuilt and nothing was flashed.
+After reverting the `xinit` change, restart the X session so the cleanup hook is
+no longer active. No generated rootfs image was rebuilt and nothing was flashed.
 
 ## Validation commands
 
@@ -145,7 +184,12 @@ iw dev wlan0 get power_save
 cat /sys/class/power_supply/battery/current_now
 cat /sys/kernel/ged/hal/custom_upbound_gpu_freq
 /usr/local/bin/gpu-xorg-mode.sh status
+ps -eo pid,args | awk '$2=="superd" {n++} END {print n+0}'
+su - user -c 'DISPLAY=:0 sxmo_migrate.sh state'
 ```
+
+The `superd` count should be `1`, and migration should report all
+configuration files up to date.
 
 A normal screenoff transition should show:
 
