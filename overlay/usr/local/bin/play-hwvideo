@@ -1,0 +1,19 @@
+#!/bin/sh
+# Sxmo's /usr/bin/sxmo_youtube.sh calls this helper for video results.
+# The previous custom helper used GStreamer + droidvdec + waylandsink and
+# assumed a sway/Wayland session. This port runs Xorg + dwm, so use mpv with
+# the X11 output paths that are known to work here.
+set -eu
+
+if [ "$#" -lt 1 ]; then
+	printf 'Usage: play-hwvideo <video_url_or_file>\n' >&2
+	exit 1
+fi
+
+# XVideo is smoother on this panel; plain X11 remains as a fallback because
+# mpv's gpu/x11egl output cannot initialize a GL context on this stack.
+if mpv --vo=xv "$@"; then
+	exit 0
+fi
+
+exec mpv --vo=x11 "$@"
