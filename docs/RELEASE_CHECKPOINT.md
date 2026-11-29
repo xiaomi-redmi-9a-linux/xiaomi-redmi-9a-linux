@@ -159,14 +159,13 @@ Free space on the SD rootfs after removing the staged payload copy was about
 Current commits after the follow-up fixes:
 
 ```text
-xiaomi-redmi-9a-linux       6435ca2b444cf0338bd7b94bb7a25bebc07538fa  (local, ahead of origin/main)
+xiaomi-redmi-9a-linux       b97b8a4  (synced to origin/main)
 libhybris                   d0f54ebbd0f992f877335f55b5ee5393b8f9a180  (synced to org)
 kernel_xiaomi_blossom_linux 0bc22a0253ab640b9a9bfd47189986248e9f5755  (origin/main in sync)
 ```
 
-`origin/main` for `xiaomi-redmi-9a-linux` is currently at
-`d6266438a0e5dab3f13242cba28c5c5bdda2027c`. The GPU/HWC payload files are
-committed and unchanged since the validated checkpoint.
+The GPU/HWC payload files are committed and unchanged since the validated
+checkpoint.
 
 ## Post-checkpoint updates
 
@@ -199,7 +198,8 @@ play-hwvideo installed; mpv starts; YouTube search/extract/play path OK
 
 `mpv --vo=gpu`/EGL still cannot initialize on this stack, so GPU-rendered
 YouTube playback is deliberately not claimed. XVideo/plain X11 playback is the
-supported path for now.
+supported path for now. A bounded feasibility experiment confirmed the root
+cause and left the stack unchanged; see `docs/GPU_PLAYBACK.md`.
 
 ## Deferred backlog (documented, not worked on)
 
@@ -229,10 +229,11 @@ changed as part of this freeze.
    `docs/network.md` now documents the live static `192.168.1.81` and calls out
    that `scripts/build-alpine-rootfs.sh` still emits DHCP for generated images.
    The `nmcli` shim remains Wi-Fi-only.
-8. **GPU video playback** — `mpv --vo=gpu --gpu-context=x11egl` cannot initialize
-   EGL/GL on this stack. Sxmo YouTube playback uses XVideo/plain X11 output;
-   hardware decode via the old Wayland-only `droidvdec` wrapper is not ported.
-   See `docs/YOUTUBE_PLAYBACK.md`.
+8. **GPU video playback** — investigated and confirmed blocked. libhybris EGL
+   advertises `EGL_KHR_platform_android` but not `EGL_EXT_platform_x11`, so
+   mpv 0.41's `x11egl` context cannot get a display. Standalone EGL/PowerVR
+   works; `droidvdec` is not installed. Sxmo YouTube playback stays on
+   XVideo/plain X11. See `docs/GPU_PLAYBACK.md`.
 
 ## Freeze instruction
 
@@ -243,5 +244,6 @@ config above and the rollback targets before changing source.
 
 The post-checkpoint power and YouTube updates do not change this rule. Keep
 `HYBRIS_GL_BRIDGE`, DRI3/Zink, and the GPU polling service off; keep `mpv` on
-XVideo/plain X11 output until a separate GPU-playback experiment is explicitly
-approved.
+XVideo/plain X11 output. The GPU-playback experiment was evaluated and closed
+as not feasible without new EGL platform code; it is not grounds for changing
+`gpu.conf`, HWC env vars, or the GLX stack.
