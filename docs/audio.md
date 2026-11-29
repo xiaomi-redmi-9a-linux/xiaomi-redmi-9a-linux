@@ -162,4 +162,4 @@ Amberol exposes standard `org.mpris.MediaPlayer2` D-Bus interfaces managed via `
   playerctl previous    # Previous track
   playerctl stop        # Stop playback
   ```
-* **Lockscreen Playback:** Audio continues playing in the background with the display turned off (`mtk-fb-blank off`). Waking the screen restores the player state seamlessly without stuttering or pipe drops.
+* **Lockscreen Playback:** Audio continues playing in the background after Sxmo screenoff calls `sxmo_wm.sh display off`. Waking the screen restores the player state seamlessly without stuttering or pipe drops.

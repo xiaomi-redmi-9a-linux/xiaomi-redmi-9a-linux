@@ -19,7 +19,7 @@ This document tracks the PowerVR GPU work for the **Xiaomi Redmi 9A** (`blossom`
 
 The PowerVR kernel module requires the firmware blobs to be embedded into the kernel image so they are available early before rootfs mounts:
 
-In [`arch/arm64/configs/blossom_linux_defconfig`](file:///media/primaryHdd/Coding/Android/kernel_xiaomi_blossom_linux/arch/arm64/configs/blossom_linux_defconfig):
+In [`arch/arm64/configs/blossom_linux_defconfig`](../../kernel_xiaomi_blossom_linux/arch/arm64/configs/blossom_linux_defconfig):
 
 ```ini
 # Embed Rogue GPU firmware
@@ -45,7 +45,7 @@ When the driver probes successfully, the following kernel device nodes appear:
 
 By default, ION and MediaTek command queue device nodes are created with `0600 root:root`. To allow standard unprivileged users (such as `user` in Alpine Linux / Sxmo) to access 3D acceleration:
 
-File: [`linux/overlay/etc/udev/rules.d/60-android-graphics.rules`](file:///media/primaryHdd/Coding/Android/kernel_xiaomi_blossom_linux/linux/overlay/etc/udev/rules.d/60-android-graphics.rules) (installed to `/etc/udev/rules.d/60-android-graphics.rules` on device):
+File: [`overlay/etc/udev/rules.d/60-android-graphics.rules`](../overlay/etc/udev/rules.d/60-android-graphics.rules) (installed to `/etc/udev/rules.d/60-android-graphics.rules` on device):
 
 ```udev
 KERNEL=="ion", GROUP="video", MODE="0666"
@@ -65,7 +65,7 @@ KERNEL=="fb*", GROUP="video", MODE="0666"
 Stock `libhybris` targets glibc on Linux systems with legacy pre-Treble Android HALs. Running on native Alpine Linux with Android 11 HALs required three major architectural patches:
 
 ### A. 64-bit musl libc Linker & Hook Compatibility
-* **musl Shims:** Provided [`musl_hooks_compat.h`](file:///media/primaryHdd/Coding/Android/kernel_xiaomi_blossom_linux/linux/libhybris/patches/musl_hooks_compat.h) implementing missing GNU extensions (`scandirat`, `pvalloc`, `mallinfo`, `wmempcpy`, `TEMP_FAILURE_RETRY`, `__vsprintf_chk`).
+* **musl Shims:** Provided [`musl_hooks_compat.h`](../../libhybris/hybris/common/musl_hooks_compat.h) implementing missing GNU extensions (`scandirat`, `pvalloc`, `mallinfo`, `wmempcpy`, `TEMP_FAILURE_RETRY`, `__vsprintf_chk`).
 * **`fpos_t` Layout:** Fixed `fgetpos` and `fsetpos` to read `my_fpos.__lldata` on musl instead of `my_fpos.__pos` (glibc).
 * **Pthread Condition Variable:** Guarded `__wrefs` reference count reset with `#ifdef __GLIBC__`.
 * **String Formatting:** Handled standard POSIX `strerror_r` return code vs GNU `char *` return.
@@ -75,7 +75,8 @@ Android 8.0+ Treble HALs do not export the legacy `framebuffer_device_t`. Unmodi
 ```
 Assertion failed: framebuffer_device (gralloc.c: hybris_gralloc_fbdev_format: 401)
 ```
-**Fix:** Implemented direct Linux framebuffer integration inside [`hybris/gralloc/gralloc.c`](file:///media/primaryHdd/Coding/Android/kernel_xiaomi_blossom_linux/linux/libhybris/patches/0001-libhybris-musl-android10-blossom.patch):
+**Fix:** Implemented direct Linux framebuffer integration inside the patched
+[`hybris/gralloc/gralloc.c`](../../libhybris/hybris/gralloc/gralloc.c):
 * Dynamically queries `/dev/fb0` resolution (`720 × 1600`) via `FBIOGET_VSCREENINFO` and `FBIOGET_FSCREENINFO`.
 * `hybris_gralloc_fbdev_post()` locks the gralloc GPU buffer, copies pixels directly to the mmapped `/dev/fb0` framebuffer memory, and triggers page flipping via `ioctl(FBIOPAN_DISPLAY)`.
 
@@ -96,7 +97,7 @@ void *vaddr = vaddr_buf[0];
 ## 5. Performance & Verification Results
 
 ### Raw Compute Benchmark
-Running [`gpu_fps_benchmark`](file:///media/primaryHdd/Coding/Android/kernel_xiaomi_blossom_linux/linux/tests/gpu_fps_benchmark.c) (500 frames of full 3D Gouraud-shaded rotating tetrahedron, specular lighting, depth testing at 720 × 1600):
+Running [`gpu_fps_benchmark`](../src/gpu_fps_benchmark.c) (500 frames of full 3D Gouraud-shaded rotating tetrahedron, specular lighting, depth testing at 720 × 1600):
 ```
 Benchmark Results:
   Frames rendered:  500

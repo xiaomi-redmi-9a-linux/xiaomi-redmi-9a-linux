@@ -25,18 +25,18 @@ Sxmo uses `bonsaid` (Bonsai daemon) to handle hardware button transitions from e
 * **Unconditional Wakeup:** When the screen is locked or off, any power button click explicitly runs `sxmo_state.sh set unlock` instead of toggling, ensuring the screen turns on and stays on.
 
 ### 3. Kernel Suspend Stability & Sleep-of-Death Prevention
-* In [`kernel/power/suspend.c`](file:///media/primaryHdd/Coding/Android/kernel_xiaomi_blossom_linux/kernel/power/suspend.c):
+* In [`kernel/power/suspend.c`](../../kernel_xiaomi_blossom_linux/kernel/power/suspend.c):
   Set `mem_sleep_default = PM_SUSPEND_TO_IDLE;`. On MT6765, hardware `deep` suspend delegates powerdown to MediaTek's proprietary SPM/SSPM firmware which relies on Android-specific Netlink daemons. Without them, prolonged `deep` sleep cuts power to the AP and ignores power key interrupts (Sleep of Death).
 * In [`overlay/etc/local.d/02-power.start`](../overlay/etc/local.d/02-power.start):
   Explicitly sets `echo s2idle > /sys/power/mem_sleep` and keeps Wi-Fi power saving enabled (`iw dev wlan0 set power_save on`). The earlier `off` workaround for ~700ms wake latency and CONSYS clock failures is no longer used; see [`POWER_SAVING.md`](POWER_SAVING.md) for the current A/B result.
 * In [`overlay/usr/bin/sxmo_deviceprofile_mediatek,MT6765.sh`](../overlay/usr/bin/sxmo_deviceprofile_mediatek,MT6765.sh):
-  - `export SXMO_SUSPENDABLE_STATES="none"`: Disables calling `rtcwake -m mem` (`s2idle`) on screenoff. In native Linux without Android SPM daemons, kernel `s2idle` cycles cause display CMDQ hangs and CONNSYS clock crashes after ~5 minutes. Blanking via `mtk-fb-blank off` turns off LCM panel power and suspends touch (`nvt_ts_suspend`) while keeping the CPU responsive for instant (0.1s) wakeups with zero Sleep of Death.
+  - `export SXMO_SUSPENDABLE_STATES="nosuspend 0"`: Leaves screenoff unmatched in `sxmo_state.sh`, disabling the idle suspender without arming a 5-second timer. Do not use `none 0`; the local `sxmo_state.sh` maps it back to `screenoff 5`. In native Linux without Android SPM daemons, kernel `s2idle` cycles cause display CMDQ hangs and CONNSYS clock crashes after ~5 minutes. Sxmo screenoff uses `sxmo_wm.sh display off` (backed by `FBIOBLANK`) and touchscreen suspend while keeping the CPU responsive for instant wakeups with zero Sleep of Death.
   - `export SXMO_NO_MODEM="1"`: Prevents spurious "Modem crashed! 30s recovery" alerts and 30-second wakelock loops on wakeup until MTK CCCI cellular drivers are ported.
-* In [`mtkfb.c`](file:///media/primaryHdd/Coding/Android/kernel_xiaomi_blossom_linux/drivers/misc/mediatek/video/mt6765/videox/mtkfb.c):
+* In [`mtkfb.c`](../../kernel_xiaomi_blossom_linux/drivers/misc/mediatek/video/mt6765/videox/mtkfb.c):
   Set `fbi->skip_vt_switch = true;` and `pm_set_vt_switch(0);` before registering the framebuffer. This prevents Linux's VT console subsystem (`CONFIG_VT_CONSOLE_SLEEP`) from switching to `SUSPEND_CONSOLE` on suspend entry, which would otherwise unblank the screen, turn on backlight to 1023, and trigger `pri_disp_wakelock` abort loops.
-* In [`primary_display.c`](file:///media/primaryHdd/Coding/Android/kernel_xiaomi_blossom_linux/drivers/misc/mediatek/video/mt6765/videox/primary_display.c):
+* In [`primary_display.c`](../../kernel_xiaomi_blossom_linux/drivers/misc/mediatek/video/mt6765/videox/primary_display.c):
   Gated `primary_display_esd_check_enable(0)` during suspend to prevent asynchronous ESD check CMDQ packets to sleeping LCM.
-* In [`mtk-pmic-keys.c`](file:///media/primaryHdd/Coding/Android/kernel_xiaomi_blossom_linux/drivers/input/keyboard/mtk-pmic-keys.c):
+* In [`mtk-pmic-keys.c`](../../kernel_xiaomi_blossom_linux/drivers/input/keyboard/mtk-pmic-keys.c):
   Enabled `device_init_wakeup(&pdev->dev, true)` for reliable wakeup from MT6357 PMIC.
 
 ---
@@ -44,7 +44,7 @@ Sxmo uses `bonsaid` (Bonsai daemon) to handle hardware button transitions from e
 ## Fuel Gauge & Battery State-of-Charge (SoC) Architecture
 
 MediaTek's vendor driver historically relied on an Android daemon (`fuelgauged`) to compute SoC. In native Linux:
-1. **$I \times R$ Internal Resistance Compensation:** [`drivers/power/supply/mtk_battery.c`](file:///media/primaryHdd/Coding/Android/kernel_xiaomi_blossom_linux/drivers/power/supply/mtk_battery.c) calculates true open-circuit cell voltage ($V_{\text{ocv}} = V_{\text{term}} - I_{\text{batt}} \times R_{\text{int}}$) using $R_{\text{int}} \approx 150\text{ m}\Omega$ from real-time current sensing (`GAUGE_PROP_BATTERY_CURRENT`). This eliminates the 10–15% battery drops under CPU load and artificial jumps when charging.
+1. **$I \times R$ Internal Resistance Compensation:** [`drivers/power/supply/mtk_battery.c`](../../kernel_xiaomi_blossom_linux/drivers/power/supply/mtk_battery.c) calculates true open-circuit cell voltage ($V_{\text{ocv}} = V_{\text{term}} - I_{\text{batt}} \times R_{\text{int}}$) using $R_{\text{int}} \approx 150\text{ m}\Omega$ from real-time current sensing (`GAUGE_PROP_BATTERY_CURRENT`). This eliminates the 10–15% battery drops under CPU load and artificial jumps when charging.
 2. **IIR Filter & Monotonic Rate Limiting:** Smooths OCV fluctuations and restricts capacity changes to 1% per 15s (or 3s if gap > 10%), ensuring monotonic progression (charging only steps up, discharging only steps down).
 3. **Hardware PMIC RTC Restore:** On boot, the driver reads `GAUGE_PROP_RTC_UI_SOC` from MT6357 PMIC hardware registers so the battery percentage displays accurately immediately upon boot without any startup dip or crawling.
 4. **Low Battery Fast-Track:** Bypasses rate-limiting below $3450\text{ mV}$ for emergency low-battery shutdown safety.
@@ -60,7 +60,7 @@ sxmo_idle.sh -w timeout "${SXMO_UNLOCK_IDLE_TIME:-30}" "sxmo_state.sh idle"
 ```
 After 30 seconds (configured via `SXMO_UNLOCK_IDLE_TIME=30` in the hardware profile) of user touch/button inactivity:
 1. `sxmo_state.sh idle` transitions system state from `unlock` to `screenoff`.
-2. `sxmo_hook_screenoff.sh` calls `mtk-fb-blank off` to turn off LCM power and touch controller.
+2. `sxmo_hook_screenoff.sh` calls `sxmo_wm.sh display off` and disables the touchscreen input device. The `mtk-fb-blank` helper remains available as a recovery/diagnostic tool but is not called directly by the hook.
 3. MediaTek's display driver releases the kernel-level `pri_disp_wakelock`.
 
 ### 2. State-Based Power Management (`SXMO_SUSPENDABLE_STATES`)
@@ -75,7 +75,7 @@ export SXMO_UNLOCK_IDLE_TIME="30"
   2. [`sxmo_suspend.sh`](../overlay/usr/bin/sxmo_suspend.sh) is replaced with an immediate `exit 0` no-op.
   3. `SXMO_SUSPENDABLE_STATES="nosuspend 0"` leaves the state unmatched in `sxmo_state.sh:22-58`, which stops the idle suspender and takes an infinite `sxmo_not_suspendable` wakelock instead of arming a 5-second suspend timer. Do **not** use `none 0`: the local `sxmo_state.sh:19` maps it back to `screenoff 5`.
   4. The screenoff profile keeps only `cpu4` online with the `powersave` governor and clamps the GED GPU ceiling to the lowest OPP.
-* **Idle Power Profile:** When entering screenoff, `mtk-fb-blank off` powers down the LCM panel, shuts off the backlight to 0W, and puts the Novatek touchscreen to sleep (`nvt_ts_suspend`). The CPU retains `cpu4` at the 400 MHz OPP under `powersave`, and the GPU is clamped to 400 MHz. Wakeup on physical power button is instantaneous (0.1s) with zero Sleep of Death.
+* **Idle Power Profile:** When entering screenoff, Sxmo display blanking powers down the LCM panel, shuts off the backlight, and suspends the Novatek touchscreen. The CPU retains `cpu4` under `powersave` (measured at the 400 MHz OPP), and the GPU is clamped to 400 MHz. Wakeup on the physical power button is instantaneous with zero Sleep of Death.
 
 ---
 

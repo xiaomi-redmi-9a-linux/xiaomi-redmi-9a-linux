@@ -121,7 +121,7 @@ Ensure line 2 contains the proper `# configversion: <hash>` header, then remove 
 ### A. Udev Rules
 The stock MediaTek kernel creates numerous dummy ALSA PCM devices for proprietary modem/DSP routing (`pcmC1D2` through `pcmC1D3*`). These confuse standard ALSA, PipeWire, and WirePlumber audio servers.
 
-File: [`linux/overlay/etc/udev/rules.d/89-mtk-audio.rules`](file:///media/primaryHdd/Coding/Android/kernel_xiaomi_blossom_linux/linux/overlay/etc/udev/rules.d/89-mtk-audio.rules):
+File: [`overlay/etc/udev/rules.d/89-mtk-audio.rules`](../overlay/etc/udev/rules.d/89-mtk-audio.rules):
 ```udev
 # Clean up non-functional MediaTek dummy and baseband DSP nodes
 SUBSYSTEM=="sound", KERNEL=="pcmC1D[2-9]*", RUN+="/bin/rm -f /dev/snd/%k"
@@ -132,7 +132,7 @@ SUBSYSTEM=="sound", KERNEL=="pcmC1D3[0-9]*", RUN+="/bin/rm -f /dev/snd/%k"
 This isolates the primary functional DL2 stereo DAC node for clean speaker and headphone output.
 
 ### B. Device Profile Audio Enablement
-File: [`linux/overlay/usr/bin/sxmo_deviceprofile_mediatek,MT6765.sh`](file:///media/primaryHdd/Coding/Android/kernel_xiaomi_blossom_linux/linux/overlay/usr/bin/sxmo_deviceprofile_mediatek,MT6765.sh):
+File: [`overlay/usr/bin/sxmo_deviceprofile_mediatek,MT6765.sh`](../overlay/usr/bin/sxmo_deviceprofile_mediatek,MT6765.sh):
 - Native audio is enabled by ensuring `SXMO_NO_AUDIO` is unset.
 - Enables the volume statusbar component (`set_volume` in `sxmo_hook_statusbar.sh`) displaying live speaker and microphone states.
 - Connects hardware volume buttons (`mtk-kpd` keys `KEY_VOLUMEUP` and `KEY_VOLUMEDOWN`) via `bonsaid` and `sxmo_hook_inputhandler.sh` to PipeWire's `pactl` volume control.

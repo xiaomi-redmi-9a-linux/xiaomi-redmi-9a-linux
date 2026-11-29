@@ -125,7 +125,7 @@ bluetoothctl devices
    * Bluetooth starts powered down on boot, saving ~66 mA continuously until turned on via the UI toggle.
 
 2. **Smart Screen-Off Sleep:**
-   * Handled by [`sxmo_hook_screenoff.sh`](file:///media/primaryHdd/Coding/Android/xiaomi-redmi-9a-linux/overlay/home/user/.config/sxmo/hooks/sxmo_hook_screenoff.sh) and [`sxmo_hook_unlock.sh`](file:///media/primaryHdd/Coding/Android/xiaomi-redmi-9a-linux/overlay/home/user/.config/sxmo/hooks/sxmo_hook_unlock.sh).
+   * Handled by [`sxmo_hook_screenoff.sh`](../overlay/home/user/.config/sxmo/hooks/sxmo_hook_screenoff.sh) and [`sxmo_hook_unlock.sh`](../overlay/home/user/.config/sxmo/hooks/sxmo_hook_unlock.sh).
    * When the screen locks or times out:
      * If no devices are connected, Bluetooth powers off automatically (saving 66 mA in standby).
      * If headphones/speakers/accessories are active, Bluetooth stays ON to maintain uninterrupted audio.

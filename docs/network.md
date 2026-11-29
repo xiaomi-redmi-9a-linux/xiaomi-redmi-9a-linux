@@ -104,13 +104,18 @@ wpa_cli -i wlan0
 > quit
 ```
 
-Once connected, DHCP will automatically assign an IP address via `udhcpc`, and the status bar will immediately transition from red disconnected (`󰤮`) to the white connected icon (`󰤨`) with full signal bars.
+Once connected, the live rootfs uses the static address `192.168.1.81` from
+[`overlay/etc/network/interfaces`](../overlay/etc/network/interfaces), and the status
+bar transitions from red disconnected (`󰤮`) to the white connected icon (`󰤨`).
+Note that [`scripts/build-alpine-rootfs.sh`](../scripts/build-alpine-rootfs.sh)
+still emits a DHCP stanza into generated images; this is a known build drift and
+the live SD rootfs has the static overlay file.
 
 ---
 
-## Static IP Configuration (`192.168.1.50`)
+## Static IP Configuration (`192.168.1.81`)
 
-To ensure stable SSH and remote development access across reboots and network re-associations, a static IP assignment is configured in [`overlay/etc/network/interfaces`](../overlay/etc/network/interfaces):
+To ensure stable SSH and remote development access across reboots and network re-associations, the live rootfs uses a static IP assignment in [`overlay/etc/network/interfaces`](../overlay/etc/network/interfaces):
 
 ```ini
 auto lo
@@ -118,7 +123,7 @@ iface lo inet loopback
 
 auto wlan0
 iface wlan0 inet static
-    address 192.168.1.50
+    address 192.168.1.81
     netmask 255.255.255.0
     gateway 192.168.1.1
 ```

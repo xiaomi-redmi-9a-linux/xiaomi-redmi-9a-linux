@@ -225,9 +225,10 @@ changed as part of this freeze.
 6. **Rotation/external presentation** — `docs/sensors.md` says runtime `xrandr`
    rotation is unsupported with `xf86-video-fbdev`; physical HWC probing and
    generic desktop GLX compositors remain outside the validated path.
-7. **Network documentation drift** — `docs/network.md` mentions DHCP but the
-   actual `overlay/etc/network/interfaces` uses static `192.168.1.81`; the
-   `nmcli` shim is Wi-Fi-only.
+7. **Network documentation drift** — resolved in the docs cleanup:
+   `docs/network.md` now documents the live static `192.168.1.81` and calls out
+   that `scripts/build-alpine-rootfs.sh` still emits DHCP for generated images.
+   The `nmcli` shim remains Wi-Fi-only.
 8. **GPU video playback** — `mpv --vo=gpu --gpu-context=x11egl` cannot initialize
    EGL/GL on this stack. Sxmo YouTube playback uses XVideo/plain X11 output;
    hardware decode via the old Wayland-only `droidvdec` wrapper is not ported.
