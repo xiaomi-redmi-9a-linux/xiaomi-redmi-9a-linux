@@ -178,8 +178,9 @@ presentation behavior.
    measurements are in `docs/POWER_SAVING.md`.
 2. **YouTube playback** (`6435ca2`): repaired the broken `libvulkan.so.1`
    symlink and added an X11-compatible `/usr/local/bin/play-hwvideo` shim that
-   uses `mpv --vo=xv` with an `--vo=x11` fallback. Details are in
-   `docs/YOUTUBE_PLAYBACK.md`.
+   uses `mpv --vo=xv` with an `--vo=x11` fallback. A later follow-up capped
+   YouTube selection at 1080p H.264/VP9 and excluded 4K AV1, which had caused
+   severe frame drops. Details are in `docs/YOUTUBE_PLAYBACK.md`.
 3. **GPU playback feasibility** (documentation only): mpv 0.41's EGL/X11 path
    remains blocked. A temporary mpv 0.33.1 legacy-GLX build initialized the
    PowerVR renderer and wrote frames into X/`fbdev` memory, but those frames
@@ -213,6 +214,8 @@ OpenGL renderer string: PowerVR Rogue GE8320
 SOFTWARE_RENDERER: NONE
 libvulkan.so / libvulkan.so.1 -> libvulkan.so.1.4.347
 play-hwvideo installed; mpv starts; YouTube search/extract/play path OK
+YouTube format cap: H264/VP9 <=1080p, AV1 excluded
+1080p H264 XVideo: 0 dropped frames in 60 s
 ```
 
 `mpv --vo=gpu`/EGL still cannot initialize on this stack, so GPU-rendered

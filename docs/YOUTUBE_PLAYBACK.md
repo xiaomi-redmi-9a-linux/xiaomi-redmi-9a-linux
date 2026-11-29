@@ -65,6 +65,24 @@ Stream resolution still succeeded in testing, so this is not the primary
 blocker. It may affect some individual videos until the deno JSC runtime and
 `yt-dlp` versions are aligned.
 
+### 4. 4K AV1 format selection
+
+After the X11 shim was installed, playback still stuttered on some videos.
+`mpv` uses YouTube's default `best` format, which for `JleoAppaxi0` is
+`3840x2160` AV1:
+
+```text
+VO: [xv] 3840x2160 yuv420p
+AV: 00:03:01 / 00:05:22 (56%) A-V: 9.9 Dropped: 2225 Cache: 131s/135MB
+```
+
+About nine `dav1d` workers were saturated while GPU utilization stayed near
+7%. Wi-Fi, thermals, memory, Xorg mode, and GLX were all healthy. This was a
+format-selection problem, not a GPU/HWC regression.
+
+Through XVideo, 1080p H.264 (60 s) and 1080p VP9 (20 s) both stayed at
+`Dropped: 0` with `A-V: 0.000`. AV1 was therefore excluded from the cap.
+
 ## Fix applied
 
 1. Repointed the live Vulkan symlinks to the package-owned loader:
@@ -81,7 +99,14 @@ blocker. It may affect some individual videos until the deno JSC runtime and
    ```
 
 2. Added `overlay/usr/local/bin/play-hwvideo`, an X11-compatible shim that
-   runs `mpv --vo=xv` and falls back to `mpv --vo=x11`.
+   runs `mpv --vo=xv` and falls back to `mpv --vo=x11`. It also caps YouTube
+   format selection at 1080p and allows only H.264 or VP9/vp09, with a 720p
+   H.264/VP9 fallback. Local files are unaffected because `--ytdl-format`
+   only applies to YouTube URLs. Backup before this change:
+
+   ```text
+   /root/play-hwvideo-backup-format-cap
+   ```
 
 The Sxmo package files themselves were not modified. `LIBVULKAN`, the
 PowerVR/HWC GPU configuration, and the frozen GLX stack were left untouched.
@@ -112,6 +137,8 @@ After the fix:
 mpv startup: OK
 audio-only YouTube stream: OK
 video via play-hwvideo: OK (xv, with x11 fallback)
+selected YouTube format: h264 1920x1080 (H264/VP9 <=1080, AV1 excluded)
+XVideo frame drops: 0 in 60 s at 1080p H264; 0 in 20 s at 1080p VP9
 glxinfo direct rendering: Yes
 OpenGL renderer: PowerVR Rogue GE8320
 Xorg mode: hwcomposer + glamor-hybris
@@ -132,6 +159,12 @@ cp -a /root/vulkan-symlink-backup-20261129-160741/libvulkan.so \
 cp -a /root/vulkan-symlink-backup-20261129-160741/libvulkan.so.1 \
     /usr/lib/libvulkan.so.1
 rm -f /usr/local/bin/play-hwvideo
+```
+
+To restore the uncapped shim while keeping the X11 output fix:
+
+```sh
+cp -a /root/play-hwvideo-backup-format-cap /usr/local/bin/play-hwvideo
 ```
 
 Nothing was flashed and internal eMMC was not touched.

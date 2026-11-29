@@ -10,10 +10,15 @@ if [ "$#" -lt 1 ]; then
 	exit 1
 fi
 
+# YouTube's default "best" format can be 4K AV1, which cannot be decoded
+# smoothly on MT6765. Cap at 1080p and allow only H.264 or VP9/vp09; local
+# files are unaffected because this option only applies to YouTube URLs.
+YOUTUBE_FORMAT='bestvideo[height<=1080][vcodec^=avc1]+bestaudio/bestvideo[height<=1080][vcodec^=vp9]+bestaudio/bestvideo[height<=1080][vcodec^=vp09]+bestaudio/bestvideo[height<=720][vcodec^=avc1]+bestaudio/bestvideo[height<=720][vcodec^=vp9]+bestaudio/bestvideo[height<=720][vcodec^=vp09]+bestaudio'
+
 # XVideo is smoother on this panel; plain X11 remains as a fallback because
 # mpv's gpu/x11egl output cannot initialize a GL context on this stack.
-if mpv --vo=xv "$@"; then
+if mpv --vo=xv --ytdl-format="$YOUTUBE_FORMAT" "$@"; then
 	exit 0
 fi
 
-exec mpv --vo=x11 "$@"
+exec mpv --vo=x11 --ytdl-format="$YOUTUBE_FORMAT" "$@"
