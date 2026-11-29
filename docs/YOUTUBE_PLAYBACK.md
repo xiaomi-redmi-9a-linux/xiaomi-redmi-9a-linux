@@ -97,8 +97,11 @@ mpv --vo=x11                       OK
 mpv --vo=xv                        OK
 ```
 
-Changing the GPU/EGL stack to make `vo=gpu` work is deliberately out of scope;
-the validated PowerVR checkpoint stays frozen.
+Changing the GPU/EGL stack to make the installed mpv's `vo=gpu` work is
+deliberately out of scope; the validated PowerVR checkpoint stays frozen. A
+separate temporary mpv 0.33.1 legacy-GLX build did render through
+`PowerVR Rogue GE8320`, but it was not installed and is not the Sxmo default;
+see `docs/GPU_PLAYBACK.md`.
 
 ## Validation
 
