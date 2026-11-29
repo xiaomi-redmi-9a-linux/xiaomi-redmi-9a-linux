@@ -3,9 +3,11 @@
 A bounded, non-persistent experiment to see whether Sxmo/YouTube playback can use
 the validated PowerVR stack for rendering or decoding instead of XVideo/X11.
 
-**Result: the EGL path is not feasible on the current X11 stack without new
-platform code, but the legacy GLX path works.** A temporary mpv 0.33.1 build
-with `--gpu-context=x11` rendered through the validated PowerVR GLX stack.
+**Result: neither EGL nor legacy GLX provides usable GPU playback here.** The
+EGL path is blocked by a missing X11 platform module. A temporary mpv 0.33.1
+build with `--gpu-context=x11` initialized the PowerVR renderer and wrote video
+frames into X memory/`/dev/fb0`, but those frames were never presented on the
+physical panel. XVideo/plain X11 remains the only visible playback path.
 No persistent changes were made and the frozen GPU/HWC checkpoint is intact.
 
 ## What fails
@@ -88,7 +90,7 @@ GL_VERSION=OpenGL ES 3.2 build 1.13@5776728
 
 The GPU stack is healthy; only mpv's X11 EGL *platform* lookup is unsupported.
 
-## Legacy GLX path: works (temporary probe)
+## Legacy GLX path: renders but is not presented (temporary probe)
 
 A minimal mpv `0.33.1` build with its deprecated `--enable-gl-x11` backend was
 created entirely under `/tmp`, using Alpine 3.14 headers/libraries and the
@@ -114,14 +116,31 @@ mpv --no-config --vo=gpu --gpu-context=x11 --opengl-es=no  --hwdec=no --no-audio
 [vo/gpu] Resize: 690x1510
 ```
 
-Both runs played continuously until the deliberate 10 s `timeout` (exit `124`,
-not a playback failure). Decode remained software because the probe used
-`--hwdec=no`; the useful finding is that **GLX can provide GPU shader/scaling
-rendering through the frozen PowerVR stack** without EGL platform support.
+Both runs played continuously until a deliberate `timeout`. Decode remained
+software because the probe used `--hwdec=no`, and the temporary build had audio
+disabled. A direct YouTube format-136 stream (1280x720 H.264) also advanced in
+the log, but was not visible on the panel.
 
-MPlayer's `-vo gl`/`-vo gl2` remains unusable on this stack because its desktop
-OpenGL fixed-function symbols (`glLightfv`, etc.) are absent from the GLES-only
-`libGL.so.1.2.0`.
+### Visibility test
+
+A high-contrast moving `testsrc2` pattern was used to separate rendering from
+presentation:
+
+* The known-good XVideo control pattern was visibly displayed.
+* The same pattern through GLX was not visible; only the window-manager title
+  appeared in the status bar.
+* The result was the same in validated `hwcomposer + glamor-hybris` mode and in
+  a temporary `fbdev` Xorg-mode switch that was restored afterward.
+* A DPMS blank/unblank cycle also failed to make the GLX frames appear.
+
+During GLX playback, `scrot` and a `/dev/fb0` readback both contained non-black
+video frames (center `YAVG` about 90). GLX therefore renders into X memory and
+updates the framebuffer, but those updates are not presented to the physical
+panel. This probe proves renderer/context creation, not usable playback.
+
+MPlayer's `-vo gl`/`-vo gl2` and `glxgears` remain unusable on this stack because
+desktop OpenGL fixed-function symbols (`glLightfv`, `glNewList`, etc.) are absent
+from the GLES-only `libGL.so.1.2.0`.
 
 ## Other paths tried (all negative)
 
@@ -137,18 +156,23 @@ OpenGL fixed-function symbols (`glLightfv`, etc.) are absent from the GLES-only
   `droidmedia` pipeline fails with
   `cannot locate symbol "eglDestroySyncKHR" referenced by libgui.so` plus a
   TLS assertion.
-* MPlayer `-vo gl`/`-vo gl2` — missing desktop OpenGL fixed-function symbols.
+* MPlayer `-vo gl`/`-vo gl2` and `glxgears` — missing desktop OpenGL
+  fixed-function symbols.
+* Temporary `fbdev` Xorg mode — GLX frames still not visible on the panel.
+* DPMS blank/unblank during GLX playback — frames still not visible on the
+  panel.
 
-Xorg's GLX path works because it uses `libGL.so.1` + `hybris_dri.so` +
-`libglamoreglhybris.so` directly, not mpv's `EGL_EXT_platform_x11` lookup. That
-same GLX path is what the temporary mpv 0.33.1 build used successfully.
+Xorg's GLX context creation works because it uses `libGL.so.1` +
+`hybris_dri.so` + `libglamoreglhybris.so` directly, not mpv's
+`EGL_EXT_platform_x11` lookup. The temporary mpv 0.33.1 build used that same
+GLX path and produced frames, but presentation to the panel still failed.
 
 ## What still works
 
 ```text
-mpv --vo=xv                         (current play-hwvideo default)
+mpv --vo=xv                         (current play-hwvideo default; visibly works)
 mpv --vo=x11                        (fallback)
-mpv 0.33.1 --vo=gpu --gpu-context=x11 (temporary probe only, not installed)
+mpv 0.33.1 --vo=gpu --gpu-context=x11 (temporary probe: renders, not visible)
 Xorg mode: hwcomposer + glamor-hybris
 direct rendering: Yes, Accelerated: yes
 OpenGL renderer: PowerVR Rogue GE8320
@@ -164,22 +188,23 @@ OpenGL renderer: PowerVR Rogue GE8320
    platform lookup fails (requires rebuilding mpv).
 3. Use the Wayland/sway fallback, where libhybris does ship
    `eglplatform_wayland.so`; this was explicitly deferred.
-4. Promote the confirmed mpv 0.33.1 GLX build into a packaged, opt-in player.
-   This is **not implemented**: it would need a self-contained binary plus the
-   Alpine 3.14 FFmpeg runtime and explicit approval before changing
-   `play-hwvideo`.
+4. Investigate why GLX/DRI2 framebuffer updates are not presented on the panel
+   while XVideo is. This would require deeper HWC/fbdev work and is outside the
+   frozen GPU/HWC checkpoint.
 
 For now, keep `play-hwvideo` on XVideo/plain X11 and do not change `gpu.conf`,
-HWC env vars, or the frozen GLX stack for playback. The successful GLX probe is
-a feasibility result, not a reason to alter the validated stack.
+HWC env vars, or the frozen GLX stack for playback. The GLX probe did not
+produce visible playback and is not a reason to alter the validated stack.
 
 ## Cleanup / safety
 
 All probes were non-persistent: the temporary Alpine 3.14 root, mpv source,
-compiled binaries, runtime-library symlink tree, and logs were removed from
-`/tmp`; no library or config files were changed, and no image was built or
-flashed. The installed package count returned to `841`, `play-hwvideo` still
-uses XVideo/plain X11, and the final GPU gate and Sxmo state were re-verified:
+compiled binaries, runtime-library symlink tree, streams, screenshots, and logs
+were removed from `/tmp`; the temporary Xorg-mode backup was removed after the
+validated mode was restored. No library, service, or permanent config files were
+changed, and no image was built or flashed. The installed package count returned
+to `841`, `play-hwvideo` still uses XVideo/plain X11, and the final GPU gate and
+Sxmo state were re-verified:
 
 ```text
 Xorg mode: hwcomposer + glamor-hybris

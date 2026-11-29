@@ -181,8 +181,10 @@ GPU/HWC presentation behavior.
    uses `mpv --vo=xv` with an `--vo=x11` fallback. Details are in
    `docs/YOUTUBE_PLAYBACK.md`.
 3. **GPU playback feasibility** (documentation only): mpv 0.41's EGL/X11 path
-   remains blocked, but a temporary mpv 0.33.1 legacy-GLX build rendered on the
-   frozen PowerVR stack. No runtime or image changes were adopted; see
+   remains blocked. A temporary mpv 0.33.1 legacy-GLX build initialized the
+   PowerVR renderer and wrote frames into X/`fbdev` memory, but those frames
+   were not presented on the panel, even after a temporary Xorg-mode switch and
+   a DPMS refresh. No runtime or image changes were adopted; see
    `docs/GPU_PLAYBACK.md`.
 
 Final read-only validation after both updates:
@@ -204,8 +206,9 @@ play-hwvideo installed; mpv starts; YouTube search/extract/play path OK
 YouTube playback is deliberately not claimed from the installed mpv. XVideo/plain
 X11 playback remains the supported path. A bounded follow-up found that a
 temporary mpv 0.33.1 legacy-GLX build can render with
-`GL_RENDERER='PowerVR Rogue GE8320'`; it was not installed or adopted, and the
-stack was left unchanged. Details are in `docs/GPU_PLAYBACK.md`.
+`GL_RENDERER='PowerVR Rogue GE8320'`, but the frames were not visible on the
+physical panel. It was not installed or adopted, and the stack was left
+unchanged. Details are in `docs/GPU_PLAYBACK.md`.
 
 ## Deferred backlog (documented, not worked on)
 
@@ -238,9 +241,11 @@ changed as part of this freeze.
 8. **GPU video playback** — the EGL path is blocked: libhybris advertises
    `EGL_KHR_platform_android` but not `EGL_EXT_platform_x11`, so mpv 0.41's
    `x11egl` context cannot get a display. A temporary mpv 0.33.1 legacy-GLX
-   build did render through `PowerVR Rogue GE8320`, but it was not adopted.
-   Standalone EGL/PowerVR works; `droidvdec` is not installed. Sxmo YouTube
-   playback stays on XVideo/plain X11. See `docs/GPU_PLAYBACK.md`.
+   build rendered through `PowerVR Rogue GE8320` and updated X/`fbdev` memory,
+   but the frames were not presented on the panel, including after an Xorg-mode
+   switch and DPMS refresh. Standalone EGL/PowerVR works; `droidvdec` is not
+   installed. Sxmo YouTube playback stays on XVideo/plain X11. See
+   `docs/GPU_PLAYBACK.md`.
 
 ## Freeze instruction
 
@@ -252,5 +257,6 @@ config above and the rollback targets before changing source.
 The post-checkpoint power and YouTube updates do not change this rule. Keep
 `HYBRIS_GL_BRIDGE`, DRI3/Zink, and the GPU polling service off; keep `mpv` on
 XVideo/plain X11 output. The EGL playback path remains blocked without new
-platform code. A legacy-GLX mpv 0.33.1 probe succeeded, but it is documented
-only and is not grounds for changing `gpu.conf`, HWC env vars, or the GLX stack.
+platform code. A legacy-GLX mpv 0.33.1 probe rendered but did not present frames
+on the panel, so it is documented only and is not grounds for changing
+`gpu.conf`, HWC env vars, or the GLX stack.
