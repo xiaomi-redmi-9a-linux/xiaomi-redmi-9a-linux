@@ -1,9 +1,14 @@
 #!/bin/sh
 # Sxmo's /usr/bin/sxmo_youtube.sh calls this helper for video results.
-# The previous custom helper used GStreamer + droidvdec + waylandsink and
-# assumed a sway/Wayland session. This port runs Xorg + dwm, so use mpv with
-# the X11 output paths that are known to work here.
-set -eu
+#
+# Play H.264 video through the MTK hardware decoder (gst-droid's droidvdec)
+# and fall back to mpv for everything else: non-H.264 codecs, containers the
+# old vendor demuxer cannot handle, YouTube videos without an H.264 stream, or
+# when the media stack is not running.
+#
+# Hardware playback has no on-screen controls yet.  That is why mpv stays the
+# fallback rather than being replaced outright.
+set -u
 
 if [ "$#" -lt 1 ]; then
 	printf 'Usage: play-hwvideo <video_url_or_file>\n' >&2
@@ -11,14 +16,171 @@ if [ "$#" -lt 1 ]; then
 fi
 
 # YouTube's default "best" format can be 4K AV1, which cannot be decoded
-# smoothly on MT6765. Cap at 1080p and allow only H.264 or VP9/vp09; local
-# files are unaffected because this option only applies to YouTube URLs.
+# smoothly on MT6765.  This cap is for the mpv fallback; local files are
+# unaffected because the option only applies to YouTube URLs.
 YOUTUBE_FORMAT='bestvideo[height<=1080][vcodec^=avc1]+bestaudio/bestvideo[height<=1080][vcodec^=vp9]+bestaudio/bestvideo[height<=1080][vcodec^=vp09]+bestaudio/bestvideo[height<=720][vcodec^=avc1]+bestaudio/bestvideo[height<=720][vcodec^=vp9]+bestaudio/bestvideo[height<=720][vcodec^=vp09]+bestaudio'
 
-# XVideo is smoother on this panel; plain X11 remains as a fallback because
-# mpv's gpu/x11egl output cannot initialize a GL context on this stack.
-if mpv --vo=xv --ytdl-format="$YOUTUBE_FORMAT" "$@"; then
-	exit 0
+# YouTube only serves H.264 and audio as separate DASH streams.  yt-dlp -g
+# prints one URL per selected stream (video first), and both are fed to a
+# single GStreamer pipeline so audio and video share one clock.
+HW_YT_FORMAT='bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[height<=720][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[height<=1080][vcodec^=avc1]+bestaudio/bestvideo[height<=720][vcodec^=avc1]+bestaudio'
+
+HW_MAX_WIDTH=1920
+HW_MAX_HEIGHT=1088
+
+# Never let the audio path fall back to raw ALSA.  The MTK 4.19 sound driver
+# oopses in snd_pcm_mmap_data_fault() when an ALSA client mmaps the PCM buffer,
+# which wedges the whole system.  PipeWire and its PulseAudio socket are safe.
+runtime_dir=${XDG_RUNTIME_DIR:-}
+if [ -z "$runtime_dir" ] && [ -d "/run/user/$(id -u)" ]; then
+	runtime_dir="/run/user/$(id -u)"
+	export XDG_RUNTIME_DIR="$runtime_dir"
 fi
 
-exec mpv --vo=x11 --ytdl-format="$YOUTUBE_FORMAT" "$@"
+AUDIO_SINK=
+if [ -S "$runtime_dir/pipewire-0" ]; then
+	AUDIO_SINK=pipewiresink
+elif [ -S "$runtime_dir/pulse/native" ] || [ -n "${PULSE_SERVER:-}" ]; then
+	AUDIO_SINK=pulsesink
+fi
+
+MPV_AO=
+if [ -S "$runtime_dir/pulse/native" ]; then
+	: "${PULSE_SERVER:=unix:$runtime_dir/pulse/native}"
+	export PULSE_SERVER
+	MPV_AO=--ao=pulse
+fi
+
+mpv_fallback() {
+	printf 'play-hwvideo: using mpv fallback\n' >&2
+	# XVideo is smoother on this panel; plain X11 remains as a fallback because
+	# mpv's gpu/x11egl output cannot initialize a GL context on this stack.
+	if mpv $MPV_AO --vo=xv --ytdl-format="$YOUTUBE_FORMAT" "$@"; then
+		exit 0
+	fi
+	exec mpv $MPV_AO --vo=x11 --ytdl-format="$YOUTUBE_FORMAT" "$@"
+}
+
+hw_available() {
+	command -v droid-media-run >/dev/null 2>&1 || return 1
+	command -v gst-launch-1.0 >/dev/null 2>&1 || return 1
+	[ -r /dev/binder ] || return 1
+	[ -e /system/lib64/libhidlbase.so ] || return 1
+
+	# The codec service runs as media.codec, so signalling its PID is not
+	# permitted for a normal user; looking up /proc only needs read access.
+	# Without the service droidvdec blocks forever instead of failing.
+	[ -r /run/android.hardware.media.omx.pid ] || return 1
+	pid=$(cat /run/android.hardware.media.omx.pid 2>/dev/null) || return 1
+	[ -d "/proc/$pid" ]
+}
+
+# gst-droid installs a droidadec element with a higher rank than avdec_aac,
+# but it tries to open the H.264 video component for AAC and fails.  Keep the
+# hardware video decoder explicit and let software decode the audio.
+GST_PLUGIN_FEATURE_RANK="${GST_PLUGIN_FEATURE_RANK:+$GST_PLUGIN_FEATURE_RANK,}droidadec:0"
+export GST_PLUGIN_FEATURE_RANK
+
+hw_audio() {
+	[ -n "$AUDIO_SINK" ] || return 1
+	ffprobe -v error -select_streams a:0 -show_entries stream=codec_name \
+		-of default=nw=1:nk=1 "$1" 2>/dev/null | grep -q .
+}
+
+hw_local() {
+	input=$1
+	audio=$2
+	if [ "$audio" = yes ]; then
+		droid-media-run gst-launch-1.0 -q \
+			filesrc location="$input" ! qtdemux name=d \
+			d.video_0 ! queue ! h264parse ! droidvdec \
+			! videoconvert ! xvimagesink force-aspect-ratio=true \
+			d.audio_0 ! queue ! decodebin ! audioconvert ! audioresample \
+			! "$AUDIO_SINK"
+	else
+		droid-media-run gst-launch-1.0 -q \
+			filesrc location="$input" ! qtdemux name=d \
+			d.video_0 ! queue ! h264parse ! droidvdec \
+			! videoconvert ! xvimagesink force-aspect-ratio=true
+	fi
+}
+
+# video_url [audio_url] - stream the DASH URLs directly over HTTP.  souphttpsrc
+# supports range requests, so qtdemux can seek inside the fragmented MP4.
+hw_url() {
+	video_url=$1
+	audio_url=${2:-}
+	if [ -n "$audio_url" ] && [ -n "$AUDIO_SINK" ]; then
+		droid-media-run gst-launch-1.0 -q \
+			souphttpsrc location="$video_url" ! qtdemux name=v \
+			v.video_0 ! queue ! h264parse ! droidvdec \
+			! videoconvert ! xvimagesink force-aspect-ratio=true \
+			souphttpsrc location="$audio_url" ! qtdemux name=a \
+			a.audio_0 ! queue ! decodebin ! audioconvert ! audioresample \
+			! "$AUDIO_SINK"
+	else
+		droid-media-run gst-launch-1.0 -q \
+			souphttpsrc location="$video_url" ! qtdemux name=v \
+			v.video_0 ! queue ! h264parse ! droidvdec \
+			! videoconvert ! xvimagesink force-aspect-ratio=true
+	fi
+}
+
+case "$1" in
+http://* | https://*)
+	[ "$#" -eq 1 ] || mpv_fallback "$@"
+	hw_available || mpv_fallback "$@"
+	command -v yt-dlp >/dev/null 2>&1 || mpv_fallback "$@"
+
+	# Resolve the stream URLs before starting the player, so a video without
+	# an H.264 stream falls back to mpv without a failed gst run.
+	urls=$(yt-dlp -q --no-warnings --no-playlist -f "$HW_YT_FORMAT" -g "$1" 2>/dev/null) || mpv_fallback "$@"
+	video_url=$(printf '%s\n' "$urls" | sed -n 1p)
+	audio_url=$(printf '%s\n' "$urls" | sed -n 2p)
+	[ -n "$video_url" ] || mpv_fallback "$@"
+
+	start=$(date +%s)
+	hw_url "$video_url" "$audio_url"
+	rc=$?
+	;;
+*)
+	[ "$#" -eq 1 ] || mpv_fallback "$@"
+	[ -f "$1" ] || mpv_fallback "$@"
+	hw_available || mpv_fallback "$@"
+
+	case "$1" in
+	*.mp4 | *.m4v | *.mov | *.MP4 | *.M4V | *.MOV) ;;
+	*) mpv_fallback "$@" ;;
+	esac
+
+	info=$(ffprobe -v error -select_streams v:0 \
+		-show_entries stream=codec_name,width,height \
+		-of csv=p=0 "$1" 2>/dev/null) || mpv_fallback "$@"
+	[ -n "$info" ] || mpv_fallback "$@"
+
+	codec=$(printf '%s\n' "$info" | cut -d, -f1)
+	width=$(printf '%s\n' "$info" | cut -d, -f2)
+	height=$(printf '%s\n' "$info" | cut -d, -f3)
+
+	[ "$codec" = h264 ] || mpv_fallback "$@"
+	[ "$width" -le "$HW_MAX_WIDTH" ] 2>/dev/null || mpv_fallback "$@"
+	[ "$height" -le "$HW_MAX_HEIGHT" ] 2>/dev/null || mpv_fallback "$@"
+
+	if hw_audio "$1"; then
+		audio=yes
+	else
+		audio=no
+	fi
+
+	start=$(date +%s)
+	hw_local "$1" "$audio"
+	rc=$?
+	;;
+esac
+
+# A non-zero exit after a few seconds of playback is usually the window being
+# closed, not a startup failure, so only replay through mpv on an early error.
+if [ "$rc" -ne 0 ] && [ $(($(date +%s) - start)) -lt 5 ]; then
+	mpv_fallback "$@"
+fi
+exit "$rc"

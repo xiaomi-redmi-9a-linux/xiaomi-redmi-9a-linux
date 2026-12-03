@@ -85,19 +85,66 @@ droid-media-run gst-launch-1.0 filesrc location=clip.mp4 ! qtdemux \
     ! h264parse ! droidvdec ! fakesink sync=false
 ```
 
-For on-screen output note that `xvimagesink` puts the picture at the window
-origin instead of scaling it.  Scale and letterbox explicitly:
+For on-screen output, `xvimagesink force-aspect-ratio=true` centres the video
+inside the dwm-tiled window and keeps the correct aspect ratio at any window
+size, so no hardcoded `videoscale`/`videobox` geometry is needed:
 
 ```sh
-droid-media-run gst-launch-1.0 filesrc location=clip.mp4 ! qtdemux \
-    ! h264parse ! droidvdec ! videoconvert ! videoscale \
-    ! video/x-raw,width=690,height=518 \
-    ! videobox border-alpha=0 top=-496 bottom=-496 left=0 right=0 \
-    ! videoconvert ! xvimagesink
+droid-media-run gst-launch-1.0 filesrc location=clip.mp4 ! qtdemux name=d \
+    d.video_0 ! queue ! h264parse ! droidvdec \
+    ! videoconvert ! xvimagesink force-aspect-ratio=true \
+    d.audio_0 ! queue ! decodebin ! audioconvert ! audioresample ! pipewiresink
 ```
 
 The sink's default clock sync is enough for real-time playback; the decoded
 frames no longer need to be paced with `identity sleep-time`.
+
+Two details matter for the audio branch:
+
+* `gst-droid` also installs a `droidadec` element with a higher rank than
+  `avdec_aac`, but it asks for the H.264 video component when handed AAC and
+  fails.  `play-hwvideo` demotes it with `GST_PLUGIN_FEATURE_RANK=droidadec:0`
+  and lets software decode the audio.
+* Do **not** use `autoaudiosink` here.  If PipeWire/Pulse is not reachable it
+  falls back to raw ALSA, and the MTK 4.19 driver oopses in
+  `snd_pcm_mmap_data_fault()` when an ALSA client mmaps the PCM buffer, which
+  wedges the system.  The player selects `pipewiresink` (or `pulsesink`) from
+  the session sockets and leaves audio out entirely if neither exists.
+
+## Player integration
+
+`/usr/local/bin/play-hwvideo` (source: `overlay/usr/local/bin/play-hwvideo`)
+now uses this pipeline for H.264 MP4/M4V/MOV files up to 1920x1088 and falls
+back to `mpv --vo=xv --ao=pulse` for everything else (VP9/HEVC/AV1, MKV/WebM,
+oversized frames, missing file, or media services not running).
+
+For YouTube, the script asks `yt-dlp -g` for the separate DASH video/audio
+URLs and feeds both to a single `gst-launch-1.0` pipeline as two
+`souphttpsrc` sources.  One pipeline means one clock, so audio and video stay
+in sync while the stream is not downloaded in full first.  YouTube no longer
+offers a muxed H.264+AAC format, so the older "pipe a single mp4 into fdsrc"
+idea cannot work.
+
+```sh
+urls=$(yt-dlp -q --no-warnings --no-playlist -f "$HW_YT_FORMAT" -g "$url")
+video_url=$(printf '%s\n' "$urls" | sed -n 1p)
+audio_url=$(printf '%s\n' "$urls" | sed -n 2p)
+droid-media-run gst-launch-1.0 -q \
+    souphttpsrc location="$video_url" ! qtdemux name=v \
+    v.video_0 ! queue ! h264parse ! droidvdec \
+    ! videoconvert ! xvimagesink force-aspect-ratio=true \
+    souphttpsrc location="$audio_url" ! qtdemux name=a \
+    a.audio_0 ! queue ! decodebin ! audioconvert ! audioresample ! pipewiresink
+```
+
+Hardware playback has no on-screen controls yet, which is why mpv remains the
+fallback rather than being removed.  Install/rollback of the helper:
+
+```sh
+install -m 755 overlay/usr/local/bin/play-hwvideo /usr/local/bin/play-hwvideo
+# rollback
+install -m 755 /root/play-hwvideo-backup-20261203/play-hwvideo /usr/local/bin/play-hwvideo
+```
 
 ## Verification
 
@@ -108,6 +155,13 @@ display capture    : black bars / video / black bars, correct 4:3 geometry
 GLX after install  : direct rendering: Yes, PowerVR Rogue GE8320, GLES 3.2
 boot               : hwservicemanager + android-omx start, Xorg starts,
                      decode and display work as user (uid 1000)
+play-hwvideo local : H.264+AAC MP4 plays via droidvdec, PipeWire stream active,
+                     rc=0, no mpv fallback (window 690x1510+14+64)
+play-hwvideo video : H.264 video-only MP4 plays via droidvdec, no audio branch
+play-hwvideo VP9   : falls back to mpv --vo=xv, no ALSA sink opened
+play-hwvideo URL   : YouTube DASH video+audio as two souphttpsrc in one
+                     pipeline, droidvdec + PipeWire, rc=0
+services stopped   : play-hwvideo falls back to mpv instead of hanging
 ```
 
 ## Known limitations
@@ -115,10 +169,18 @@ boot               : hwservicemanager + android-omx start, Xorg starts,
 * Only one decoder instance at a time.  After a crashed or interrupted run the
   OMX service can be left in a bad state (`SIGSEGV` in `MtkOmxVdecThread`).
   Restart `android-omx` (and `hwservicemanager` if needed) before retrying.
-* Hardware decode is not yet wired into `play-hwvideo`; that helper still runs
-  `mpv --vo=xv` (software decode).  Integration is the next step.
-* Tested with 320x240 H.264.  Higher resolutions and other codecs (VP9, HEVC)
-  have not been measured through this backend.
+* Hardware playback (gst) has no on-screen controls, seek bar or keyboard
+  shortcuts; stopping it means closing the window.  Local seeks are not
+  exercised by the player.  This is why mpv is still the fallback.
+* Tested with 320x240 and 426x240 H.264.  Higher H.264 resolutions are accepted
+  by the script up to 1920x1088 but have not been measured through this
+  backend.  VP9/HEVC are advertised by the element but not proven, so the
+  player sends them to mpv.
+* YouTube needs `yt-dlp` and network; startup takes roughly 15–20 s because the
+  DASH URLs are resolved and buffered before the first frame.
+* A demuxer that cannot seek (for example a single piped stream) is not used
+  anymore; YouTube is read over HTTP with `souphttpsrc`, which supports range
+  requests.
 * The backend logs a fair amount of `[dmdbg]` / `[droidmedia]` detail to stderr;
   it is useful for bring-up, but it is not quiet enough for routine use.
 * The KHR fence-sync wrappers in `libhybris/hybris/egl/egl.c` are committed but

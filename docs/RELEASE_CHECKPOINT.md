@@ -264,7 +264,8 @@ changed as part of this freeze.
    `FBIO_WAITFORVSYNC` is unsupported, so a vsync-correct DRM/HWC presenter would
    be needed. Standalone EGL/PowerVR works. Hardware video decode through
    `droidvdec` + the vendor OMX service now works and presents through
-   XVideo/plain X11; see
+   XVideo/plain X11; it is wired into `play-hwvideo` for H.264 MP4/MOV (local
+   and YouTube DASH), with mpv as the fallback for other codecs. See
    [HARDWARE_VIDEO_DECODE.md](HARDWARE_VIDEO_DECODE.md). (An earlier revision of
    this checkpoint said `droidvdec` was not installed.) Sxmo YouTube playback
    stays on XVideo/plain X11. See `docs/GPU_PLAYBACK.md`.

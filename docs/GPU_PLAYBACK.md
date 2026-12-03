@@ -226,8 +226,10 @@ GLX path and produced frames, but presentation to the panel still failed.
 ## What still works
 
 ```text
-mpv --vo=xv                         (current play-hwvideo default; visibly works)
-mpv --vo=x11                        (fallback)
+mpv --vo=xv                         (fallback for non-H.264; visibly works)
+mpv --vo=x11                        (second fallback)
+gst droidvdec + xvimagesink         (H.264 MP4/MOV; hardware decode, current
+                                     play-hwvideo default)
 mpv 0.33.1 --vo=gpu --gpu-context=x11 (temporary probe: renders, not visible)
 mpv + isolated sway/android_wlegl (temporary probe: renders, panel flickers)
 Xorg mode: hwcomposer + glamor-hybris
@@ -251,9 +253,11 @@ OpenGL renderer: PowerVR Rogue GE8320
    while XVideo is. This would require deeper HWC/fbdev work and is outside the
    frozen GPU/HWC checkpoint.
 
-For now, keep `play-hwvideo` on XVideo/plain X11 and do not change `gpu.conf`,
-HWC env vars, or the frozen GLX stack for playback. The GLX probe did not
-produce visible playback and is not a reason to alter the validated stack.
+For now, keep `play-hwvideo` on XVideo/plain X11 output and do not change
+`gpu.conf`, HWC env vars, or the frozen GLX stack for playback. H.264 is
+decoded by `droidvdec` and presented by `xvimagesink`; mpv remains for other
+codecs. The GLX probe did not produce visible playback and is not a reason to
+alter the validated stack.
 
 ## Cleanup / safety
 

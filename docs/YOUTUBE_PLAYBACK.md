@@ -183,10 +183,9 @@ replacement for the current playback-side fix:
   and [Droidian gst-droid](https://github.com/droidian/gst-droid) use a
   wlroots/hwcomposer stack with `droidmedia`-based `gst-droid` hardware
   decode. The local `droidvdec` element is now working through the native HIDL
-  OMX backend; see
-  [HARDWARE_VIDEO_DECODE.md](HARDWARE_VIDEO_DECODE.md). `play-hwvideo` is still
-  on XVideo/plain X11 because wiring hardware decode into it is the next step,
-  not because the decoder is unavailable.
+  OMX backend and is wired into `play-hwvideo`; see
+  [HARDWARE_VIDEO_DECODE.md](HARDWARE_VIDEO_DECODE.md). H.264 YouTube videos
+  play through it, everything else stays on mpv.
 * [gemian/libhybris](https://github.com/gemian/libhybris) includes an X11 EGL
   platform implementation, and
   [termux-gfx-wrapper](https://github.com/tareksander/termux-gfx-wrapper)
@@ -194,8 +193,12 @@ replacement for the current playback-side fix:
   would require changing or replacing the libhybris/EGL provider, so they are
   excluded by the frozen GPU/HWC checkpoint.
 
-Conclusion: keep `play-hwvideo` on XVideo/plain X11 with the format cap. Do
-not change libEGL, Xorg, HWC, `gpu.conf`, or installed GPU libraries for
+Conclusion: `play-hwvideo` keeps `XVideo`/`X11` as its output and the 1080p
+format cap, but H.264 now goes through the hardware decoder. YouTube resolves
+the DASH video and audio URLs with `yt-dlp -g` and plays both as two
+`souphttpsrc` sources in one GStreamer pipeline, so audio and video share a
+clock. Non-H.264 results (and any failure) still fall back to `mpv --vo=xv`.
+Do not change libEGL, Xorg, HWC, `gpu.conf`, or installed GPU libraries for
 YouTube playback.
 
 ## Rollback
@@ -214,6 +217,14 @@ To restore the uncapped shim while keeping the X11 output fix:
 
 ```sh
 cp -a /root/play-hwvideo-backup-format-cap /usr/local/bin/play-hwvideo
+```
+
+To restore the mpv-only helper that shipped before the hardware-decode
+integration:
+
+```sh
+install -m 755 /root/play-hwvideo-backup-20261203/play-hwvideo \
+    /usr/local/bin/play-hwvideo
 ```
 
 Nothing was flashed and internal eMMC was not touched.
