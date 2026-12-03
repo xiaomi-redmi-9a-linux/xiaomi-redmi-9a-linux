@@ -44,7 +44,9 @@ elif [ -S "$runtime_dir/pulse/native" ] || [ -n "${PULSE_SERVER:-}" ]; then
 	AUDIO_SINK=pulsesink
 fi
 
-MPV_AO=
+# mpv must never open raw ALSA either.  Use the Pulse socket when it exists;
+# otherwise play silently instead of risking the snd_pcm_mmap_data_fault oops.
+MPV_AO=--ao=null
 if [ -S "$runtime_dir/pulse/native" ]; then
 	: "${PULSE_SERVER:=unix:$runtime_dir/pulse/native}"
 	export PULSE_SERVER

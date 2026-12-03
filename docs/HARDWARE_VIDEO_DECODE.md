@@ -116,7 +116,9 @@ Two details matter for the audio branch:
 `/usr/local/bin/play-hwvideo` (source: `overlay/usr/local/bin/play-hwvideo`)
 now uses this pipeline for H.264 MP4/M4V/MOV files up to 1920x1088 and falls
 back to `mpv --vo=xv --ao=pulse` for everything else (VP9/HEVC/AV1, MKV/WebM,
-oversized frames, missing file, or media services not running).
+oversized frames, missing file, or media services not running).  If the Pulse
+socket is absent, mpv is given `--ao=null` rather than being allowed to reach
+raw ALSA.
 
 For YouTube, the script asks `yt-dlp -g` for the separate DASH video/audio
 URLs and feeds both to a single `gst-launch-1.0` pipeline as two
