@@ -1,0 +1,25 @@
+#!/bin/sh
+# Run a media command against the Android hardware codec stack.
+#
+# Android 16's libgui.so references eglDestroySyncKHR, which only the
+# /system/lib64 EGL provides.  The system-wide GPU environment deliberately
+# puts /vendor/lib64 first because that is the validated PowerVR ordering for
+# Xorg, so media clients get their own search path here rather than changing
+# the production GPU configuration.
+#
+# Usage:
+#   droid-media-run gst-launch-1.0 filesrc location=clip.mp4 ! qtdemux ...
+#
+# The helpers that need it are the ones that reach the HIDL OMX service:
+# droidvdec, droidvenc, droidcamera and anything using libdroidmedia.
+set -eu
+
+if [ "$#" -lt 1 ]; then
+	printf 'usage: droid-media-run <command> [args...]\n' >&2
+	exit 1
+fi
+
+HYBRIS_LD_LIBRARY_PATH=/system/lib64:/vendor/lib64/egl:/vendor/lib64/hw:/vendor/lib64:/apex/com.android.runtime/lib64/bionic
+export HYBRIS_LD_LIBRARY_PATH
+
+exec "$@"

@@ -204,10 +204,14 @@ as production.
 * `LIBEGL=libIMGegl.so` — segmentation fault; `libIMGegl.so` is the low-level
   PowerVR EGL library, not a drop-in `libEGL.so`.
 * `--gpu-context=x11vk` (Vulkan X11) — no suitable GPU context.
-* GStreamer `droidvdec` hardware decode — element not installed. A direct
-  `droidmedia` pipeline fails with
-  `cannot locate symbol "eglDestroySyncKHR" referenced by libgui.so` plus a
-  TLS assertion.
+* GStreamer `droidvdec` hardware decode — **now working**, after the fixes
+  described in [HARDWARE_VIDEO_DECODE.md](HARDWARE_VIDEO_DECODE.md). The
+  original failure was `cannot locate symbol "eglDestroySyncKHR" referenced by
+  libgui.so` plus a TLS assertion; that comes from the vendor-first library
+  ordering, not from the decoder. Media clients now use a system-first path via
+  `droid-media-run`, while Xorg keeps its unchanged vendor-first ordering.
+  This does not affect the EGL/`x11egl` analysis above: video is presented
+  through XVideo, not through PowerVR EGL.
 * MPlayer `-vo gl`/`-vo gl2` and `glxgears` — missing desktop OpenGL
   fixed-function symbols.
 * Temporary `fbdev` Xorg mode — GLX frames still not visible on the panel.

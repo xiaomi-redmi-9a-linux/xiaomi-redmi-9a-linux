@@ -262,8 +262,12 @@ changed as part of this freeze.
    switch and DPMS refresh. An isolated Wayland/`android_wlegl` probe did import
    gralloc buffers and render with PowerVR, but `wl2fb` presentation flickered;
    `FBIO_WAITFORVSYNC` is unsupported, so a vsync-correct DRM/HWC presenter would
-   be needed. Standalone EGL/PowerVR works; `droidvdec` is not installed. Sxmo
-   YouTube playback stays on XVideo/plain X11. See `docs/GPU_PLAYBACK.md`.
+   be needed. Standalone EGL/PowerVR works. Hardware video decode through
+   `droidvdec` + the vendor OMX service now works and presents through
+   XVideo/plain X11; see
+   [HARDWARE_VIDEO_DECODE.md](HARDWARE_VIDEO_DECODE.md). (An earlier revision of
+   this checkpoint said `droidvdec` was not installed.) Sxmo YouTube playback
+   stays on XVideo/plain X11. See `docs/GPU_PLAYBACK.md`.
 
 ## Freeze instruction
 

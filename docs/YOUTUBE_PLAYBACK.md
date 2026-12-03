@@ -182,9 +182,11 @@ replacement for the current playback-side fix:
 * [Droidian 99](https://github.com/droidian-images/droidian/releases/tag/droidian/99)
   and [Droidian gst-droid](https://github.com/droidian/gst-droid) use a
   wlroots/hwcomposer stack with `droidmedia`-based `gst-droid` hardware
-  decode. The local `droidvdec` element is not installed, and a direct
-  `droidmedia` pipeline previously failed with `eglDestroySyncKHR` plus a TLS
-  assertion.
+  decode. The local `droidvdec` element is now working through the native HIDL
+  OMX backend; see
+  [HARDWARE_VIDEO_DECODE.md](HARDWARE_VIDEO_DECODE.md). `play-hwvideo` is still
+  on XVideo/plain X11 because wiring hardware decode into it is the next step,
+  not because the decoder is unavailable.
 * [gemian/libhybris](https://github.com/gemian/libhybris) includes an X11 EGL
   platform implementation, and
   [termux-gfx-wrapper](https://github.com/tareksander/termux-gfx-wrapper)

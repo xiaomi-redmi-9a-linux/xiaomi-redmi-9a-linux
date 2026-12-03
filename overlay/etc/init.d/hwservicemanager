@@ -1,0 +1,27 @@
+#!/sbin/openrc-run
+
+name="hwservicemanager"
+description="Android Hardware Service Manager (HIDL binder context)"
+
+command="/system/bin/hwservicemanager"
+command_background="yes"
+pidfile="/run/hwservicemanager.pid"
+
+depend() {
+	need dev localmount
+	after udev
+}
+
+start_pre() {
+	# hwservicemanager needs the HIDL binder context.  Some images mount
+	# binderfs from /etc/local.d instead; this makes the service standalone
+	# and is a no-op when that already ran.
+	if ! mountpoint -q /dev/binderfs; then
+		checkpath --directory --mode 0755 /dev/binderfs
+		mount -t binder binder /dev/binderfs 2>/dev/null || true
+	fi
+	ln -sf /dev/binderfs/binder /dev/binder
+	ln -sf /dev/binderfs/hwbinder /dev/hwbinder
+	ln -sf /dev/binderfs/vndbinder /dev/vndbinder
+	chmod 666 /dev/binderfs/* /dev/binder /dev/hwbinder /dev/vndbinder 2>/dev/null || true
+}

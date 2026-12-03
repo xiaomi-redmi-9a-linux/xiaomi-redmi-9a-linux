@@ -210,6 +210,7 @@ For in-depth hardware architecture and driver implementation details, refer to t
 * **[Display & Power Management](docs/display-power.md):** MediaTek framebuffer blanking (`mtk-fb-blank`), Bonsai button debounce, and kernel LCM suspend handling.
 * **[Wi-Fi & Network Tracking](docs/network.md):** `nl80211` netlink `nmcli` bridge, RSSI signal quality math, and `wpa_supplicant` management.
 * **[Timezone & 12-Hour Clock Architecture](docs/time-clock.md):** Asia/Kolkata timezone configuration, `sxmobar` periodic runner, and centered Conky desktop clock.
+* **[Hardware Video Decode](docs/HARDWARE_VIDEO_DECODE.md):** `droidvdec` + vendor HIDL OMX service, libhybris CFI linker fix, `droid-media-run` media environment, and on-screen XVideo presentation.
 
 ---
 
