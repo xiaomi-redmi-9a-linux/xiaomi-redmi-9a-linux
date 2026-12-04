@@ -166,6 +166,60 @@ play-hwvideo URL   : YouTube DASH video+audio as two souphttpsrc in one
 services stopped   : play-hwvideo falls back to mpv instead of hanging
 ```
 
+### Codec/resolution probe (2026-12-03)
+
+| Input | Decode result |
+| :--- | :--- |
+| H.264 320x240 | 157 frames for a 16 s clip, `rc=0` |
+| H.264 1280x720 | 87 frames, EOS, `rc=0` in 6 s |
+| H.264 1920x1080 | 87 frames, EOS, `rc=0` in 7 s |
+| HEVC 640x360 (`libx265`, also `keyint=10`) | opens `OMX.MTK.VIDEO.DECODER.HEVC`, **0 frames**, timeout |
+| VP9 640x360 WebM (also `-g 10`) | opens `OMX.MTK.VIDEO.DECODER.VP9`, **0 frames**, timeout |
+| MPEG-4 part 2 640x360 | opens `OMX.MTK.VIDEO.DECODER.MPEG4`, `No valid frames decoded before end of stream` |
+
+Both 720p and 1080p H.264 were also played through `play-hwvideo` on screen:
+`rc=0`, no mpv fallback, window `690x1510+14+64`, correct letterboxing.  The
+player therefore accepts H.264 up to 1920x1088 (the 1088 value covers padded
+1080p buffers).
+
+HEVC/VP9 advertise the right caps and the vendor components load, but no frame
+is ever returned.  The log shows `no free input buffer slot` during a port
+reconfiguration: HEVC takes ~5 s to disable port 1, while
+`droid_media_codec_queue()` waits only 500 ms before dropping the frame.  By the
+time the reconfigured port is ready, all eight input slots have been consumed.
+Dense keyframes do not help.
+
+### HEVC/VP9 reconfiguration deep dive (2026-12-04)
+
+Several backend strategies were tried in a `/tmp` test library and all were
+reverted; the known-good `/usr/local/lib/libdroidmedia.so` was restored
+afterwards (md5 `42684364932426a1da79cbb13b8d095b`).
+
+* Blocking `droid_media_codec_queue()` for the full ~5 s reconfiguration stops
+  the input drops, but the decoder still returns zero frames.
+* Flushing input port 0 and replaying the in-flight frames loses the IDR
+  keystone: the OMX callback thread consumes and returns the keyframe before
+  `do_port_reconfig()` snapshots the in-flight set.
+* Retaining the last sync frame plus the VPS/SPS/PPS and replaying them (either
+  as separate buffers or as a single access unit) still produces zero frames.
+  HEVC then consumes all eight input slots without returning any, so it is
+  wedged rather than under-fed.
+* Cycling the component through `OMX_StateIdle` -> `OMX_StateExecuting` after
+  the port re-enable never reaches Idle (`idle reset (0)`), confirming the
+  vendor component itself does not resume.
+* H.264 never regressed in any of these tests (87-89 frames, EOS, `rc=0`), so
+  the failures are specific to the HEVC/VP9 vendor decoders.
+* Kernel log during HEVC teardown floods with
+  `VCODEC_LOCKHW Unknown instance type 29 / LOCKHW failed` (type 29 is
+  `MMDVFS` in this kernel's enum).  These messages all appear in a ~0.1 s burst
+  after the 12 s decode timeout, not during decoding, so they are failure-unwind
+  noise rather than the primary cause.
+
+Conclusion: the legacy MTK OMX HEVC/VP9 components do not recover from the
+output-port reconfiguration that they themselves trigger.  Fixing this needs a
+different decode path (for example Codec2) or vendor-component changes, not a
+droidmedia backend tweak, so HEVC/VP9 remain on mpv software decode.
+
 ## Known limitations
 
 * Only one decoder instance at a time.  After a crashed or interrupted run the
@@ -174,10 +228,10 @@ services stopped   : play-hwvideo falls back to mpv instead of hanging
 * Hardware playback (gst) has no on-screen controls, seek bar or keyboard
   shortcuts; stopping it means closing the window.  Local seeks are not
   exercised by the player.  This is why mpv is still the fallback.
-* Tested with 320x240 and 426x240 H.264.  Higher H.264 resolutions are accepted
-  by the script up to 1920x1088 but have not been measured through this
-  backend.  VP9/HEVC are advertised by the element but not proven, so the
-  player sends them to mpv.
+* H.264 is proven at 320x240, 1280x720 and 1920x1080.  HEVC, VP9 and MPEG-4
+  part 2 are *not* usable through `droidvdec` on this backend (see the probe
+  above), so the player sends them to mpv even though `droidvdec` advertises
+  them.
 * YouTube needs `yt-dlp` and network; startup takes roughly 15–20 s because the
   DASH URLs are resolved and buffered before the first frame.
 * A demuxer that cannot seek (for example a single piped stream) is not used
