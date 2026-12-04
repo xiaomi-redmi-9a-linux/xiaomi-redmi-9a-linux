@@ -173,8 +173,9 @@ services stopped   : play-hwvideo falls back to mpv instead of hanging
 | H.264 320x240 | 157 frames for a 16 s clip, `rc=0` |
 | H.264 1280x720 | 87 frames, EOS, `rc=0` in 6 s |
 | H.264 1920x1080 | 87 frames, EOS, `rc=0` in 7 s |
-| HEVC 640x360 (`libx265`, also `keyint=10`) | opens `OMX.MTK.VIDEO.DECODER.HEVC`, **0 frames**, timeout |
-| VP9 640x360 WebM (also `-g 10`) | opens `OMX.MTK.VIDEO.DECODER.VP9`, **0 frames**, timeout |
+| HEVC 640x360 Main 8-bit 4:2:0 (`libx265`, also `keyint=10`) | opens `OMX.MTK.VIDEO.DECODER.HEVC`, **0 frames**, timeout |
+| VP9 640x360 WebM, profile 1 / `gbrp` (4:4:4) | opens `OMX.MTK.VIDEO.DECODER.VP9`, `OMX_ErrorBadParameter` (unsupported profile) |
+| VP9 640x360 WebM, profile 0 / `yuv420p` (also `-g 10`) | opens `OMX.MTK.VIDEO.DECODER.VP9`, **0 frames**, timeout |
 | MPEG-4 part 2 640x360 | opens `OMX.MTK.VIDEO.DECODER.MPEG4`, `No valid frames decoded before end of stream` |
 
 Both 720p and 1080p H.264 were also played through `play-hwvideo` on screen:
@@ -183,11 +184,13 @@ player therefore accepts H.264 up to 1920x1088 (the 1088 value covers padded
 1080p buffers).
 
 HEVC/VP9 advertise the right caps and the vendor components load, but no frame
-is ever returned.  The log shows `no free input buffer slot` during a port
-reconfiguration: HEVC takes ~5 s to disable port 1, while
-`droid_media_codec_queue()` waits only 500 ms before dropping the frame.  By the
-time the reconfigured port is ready, all eight input slots have been consumed.
-Dense keyframes do not help.
+is ever returned.  All three codecs (H.264 included) report
+`OMX_EventPortSettingsChanged` on the output port; the difference is what
+happens to the input buffers during the reconfiguration.  For H.264 the
+component returns the in-flight input buffers and decoding continues.  For
+HEVC/VP9 the component completes the output-port reconfiguration but never
+returns the eight pre-reconfiguration input buffers, so every later frame is
+dropped with `no free input buffer slot`.  Dense keyframes do not help.
 
 ### HEVC/VP9 reconfiguration deep dive (2026-12-04)
 
@@ -220,6 +223,52 @@ output-port reconfiguration that they themselves trigger.  Fixing this needs a
 different decode path (for example Codec2) or vendor-component changes, not a
 droidmedia backend tweak, so HEVC/VP9 remain on mpv software decode.
 
+### VP9 profile trap (2026-12-04)
+
+The original VP9 probe was invalid.  `ffmpeg -c:v libvpx-vp9` fed from the
+RGB `testsrc` source encodes **VP9 profile 1 / `gbrp` (4:4:4)**, and the vendor
+component rejects that with `OMX_ErrorBadParameter` (`0x80001005`), which is the
+correct answer for an unsupported profile.  Re-encoding with
+`-profile:v 0 -pix_fmt yuv420p` makes VP9 behave exactly like HEVC: it completes
+the output-port reconfiguration and then starves the eight input slots.  So the
+profile-1 error was a test-clip artifact; the real VP9 blocker is the shared
+input-slot starvation.  Future probes must use profile 0.
+
+### Newer vendor OMX blob test (2026-12-04)
+
+The stock Android 10 blobs were compared with the newer 32-bit MTK OMX blobs in
+`VENDOR_R_MIUI12.5_Android11/` and `CR-Droid-Android16/` to see whether a newer
+component fixes HEVC/VP9.  Everything was staged under `/tmp` and the service
+was pointed at staged libraries through a `/tmp` wrapper; no file under
+`/vendor` was modified, and the normal `init.d` command was restored afterwards.
+
+| Staged stack | H.264 | HEVC | VP9 |
+| :--- | :--- | :--- | :--- |
+| A11 `VdecEx` + `vcodecdrv` + `utility` + `oal`, A10 core/plugin | `allocateNode` -2 | -2 | -2 |
+| above + A11 `libMtkOmxCore.so` | `SIGSEGV` in `MtkOmxVdecDecod` | same | same |
+| full A16 vendor stack + A16 service binary | service crashes (`SIGSEGV`, `H265 decoding Instance list is empty`) | same | same |
+| A16 `VdecEx` + `libui-v32` on A10 `vcodecdrv`/core/plugin | `allocateNode` -2 | -2 | -2 |
+
+Root cause: the device's 32-bit Android framework is Android 10, deliberately, so
+that it matches the Android 10 `/vendor` HALs.  Verified by md5:
+
+* Byte-identical to Android 10: `libui.so`, `libstagefright_omx.so`,
+  `libmedia_omx.so`, `android.hardware.media.omx@1.0.so`, `libc++.so`,
+  `libhardware.so`.
+* Same size as Android 10 with port patches: `libcutils.so`, `libbinder.so`,
+  `libbase.so`, `libutils.so`, `libhidlbase.so`, `libgui.so`, `libEGL.so`.
+
+The A16 service binary does not even link against that `libbase.so`
+(`cannot locate symbol ... ShouldLog`), and the A16 `libvcodecdrv.so` cannot
+initialise against the 4.19 Android 10 `/dev/vcodec` driver
+(`H265 decoding Instance list is empty`).  Running the A16 component on the
+Android 10 driver instead fails at `allocateNode`.
+
+Upgrading HEVC/VP9 through vendor blobs would therefore require replacing the
+whole 32-bit vendor stack (all Android 10 HALs) plus the kernel vcodec driver,
+not swapping the decoder library.  The blob route is closed; stock blobs are
+restored and H.264 still decodes 198 frames for the 6 s 720p probe.
+
 ## Known limitations
 
 * Only one decoder instance at a time.  After a crashed or interrupted run the
@@ -228,10 +277,10 @@ droidmedia backend tweak, so HEVC/VP9 remain on mpv software decode.
 * Hardware playback (gst) has no on-screen controls, seek bar or keyboard
   shortcuts; stopping it means closing the window.  Local seeks are not
   exercised by the player.  This is why mpv is still the fallback.
-* H.264 is proven at 320x240, 1280x720 and 1920x1080.  HEVC, VP9 and MPEG-4
-  part 2 are *not* usable through `droidvdec` on this backend (see the probe
-  above), so the player sends them to mpv even though `droidvdec` advertises
-  them.
+* H.264 is proven at 320x240, 1280x720 and 1920x1080.  HEVC, VP9 (profile 0;
+  profile 1 is rightly rejected) and MPEG-4 part 2 are *not* usable through
+  `droidvdec` on this backend (see the probe above), so the player sends them to
+  mpv even though `droidvdec` advertises them.
 * YouTube needs `yt-dlp` and network; startup takes roughly 15–20 s because the
   DASH URLs are resolved and buffered before the first frame.
 * A demuxer that cannot seek (for example a single piped stream) is not used
