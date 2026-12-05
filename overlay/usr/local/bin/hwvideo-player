@@ -75,6 +75,7 @@ class Player:
         self.args = args
         self.pipeline = None
         self.duration = Gst.CLOCK_TIME_NONE
+        self.last_pos = 0
         self.seeking = False
         self.user_set_position = False
         self._fs = False
@@ -213,15 +214,47 @@ class Player:
             return
         ok, pos = self.pipeline.query_position(Gst.Format.TIME)
         if not ok:
-            return
+            pos = getattr(self, "last_pos", 0)
         target = max(0, pos + int(seconds * Gst.SECOND))
         if self.duration not in (Gst.CLOCK_TIME_NONE, None) and self.duration > 0:
             target = min(target, max(0, self.duration - Gst.SECOND))
-        self.pipeline.seek_simple(
-            Gst.Format.TIME,
+
+        print("hwvideo-player: seek request pos=%s target=%s" % (pos, target), file=sys.stderr)
+
+        # Try common seek modes. FLUSH+KEY_UNIT is safest for hardware H.264.
+        attempts = [
             Gst.SeekFlags.FLUSH | Gst.SeekFlags.KEY_UNIT,
-            target,
-        )
+            Gst.SeekFlags.FLUSH | Gst.SeekFlags.KEY_UNIT | Gst.SeekFlags.SNAP_BEFORE,
+            Gst.SeekFlags.FLUSH,
+        ]
+        for flags in attempts:
+            try:
+                ok = self.pipeline.seek_simple(Gst.Format.TIME, flags, target)
+            except Exception:
+                ok = False
+            if ok:
+                self.status.set_text("Seek to %s" % fmt(target))
+                return
+
+        # Last resort: full seek API.
+        try:
+            ok = self.pipeline.seek(
+                1.0,
+                Gst.Format.TIME,
+                Gst.SeekFlags.FLUSH | Gst.SeekFlags.KEY_UNIT,
+                Gst.SeekType.SET,
+                target,
+                Gst.SeekType.NONE,
+                -1,
+            )
+        except Exception:
+            ok = False
+
+        if ok:
+            self.status.set_text("Seek to %s" % fmt(target))
+        else:
+            self.status.set_text("Seek not supported for this stream")
+            print("hwvideo-player: seek failed target=%s" % target, file=sys.stderr)
 
     def on_seek_start(self, *_):
         self.seeking = True
@@ -252,6 +285,7 @@ class Player:
             self.duration = dur
         ok, pos = self.pipeline.query_position(Gst.Format.TIME)
         if ok:
+            self.last_pos = pos
             if self.duration not in (Gst.CLOCK_TIME_NONE, None) and self.duration > 0 and not self.seeking:
                 self.scale.set_value((pos / self.duration) * 1000.0)
             self.pos_label.set_text("%s / %s" % (fmt(pos), fmt(self.duration)))
