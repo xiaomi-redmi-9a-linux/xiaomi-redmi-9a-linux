@@ -1,0 +1,23 @@
+#!/bin/sh
+# Start/stop the Android OMX media stack on demand (used by play-hwvideo).
+# Runs as root via doas; only these two services are managed.
+set -eu
+
+case "${1:-}" in
+start)
+	rc-service hwservicemanager start >/dev/null 2>&1 || rc-service hwservicemanager start
+	rc-service android-omx start >/dev/null 2>&1 || rc-service android-omx start
+	;;
+stop)
+	rc-service android-omx stop >/dev/null 2>&1 || true
+	rc-service hwservicemanager stop >/dev/null 2>&1 || true
+	;;
+status)
+	rc-service hwservicemanager status
+	rc-service android-omx status
+	;;
+*)
+	echo 'Usage: hwvideo-omx start|stop|status' >&2
+	exit 2
+	;;
+esac

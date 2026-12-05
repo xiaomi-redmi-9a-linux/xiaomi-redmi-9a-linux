@@ -60,6 +60,7 @@ if [ -S "$runtime_dir/pulse/native" ]; then
 fi
 
 mpv_fallback() {
+	hw_stop
 	printf 'play-hwvideo: using mpv fallback\n' >&2
 	# XVideo is smoother on this panel; plain X11 remains as a fallback because
 	# mpv's gpu/x11egl output cannot initialize a GL context on this stack.
@@ -67,6 +68,15 @@ mpv_fallback() {
 		exit 0
 	fi
 	exec mpv $MPV_AO --vo=x11 --ytdl-format="$YOUTUBE_FORMAT" "$@"
+}
+
+HWVIDEO_OMX_HELPER=${HWVIDEO_OMX_HELPER:-/usr/local/sbin/hwvideo-omx}
+HW_STARTED_BY_US=
+
+hw_stop() {
+	[ -n "$HW_STARTED_BY_US" ] || return 0
+	doas -n "$HWVIDEO_OMX_HELPER" stop >/dev/null 2>&1 || true
+	HW_STARTED_BY_US=
 }
 
 hw_available() {
@@ -81,6 +91,26 @@ hw_available() {
 	[ -r /run/android.hardware.media.omx.pid ] || return 1
 	pid=$(cat /run/android.hardware.media.omx.pid 2>/dev/null) || return 1
 	[ -d "/proc/$pid" ]
+}
+
+hw_ensure_started() {
+	hw_available && return 0
+	command -v doas >/dev/null 2>&1 || return 1
+	[ -x "$HWVIDEO_OMX_HELPER" ] || return 1
+
+	doas -n "$HWVIDEO_OMX_HELPER" start >/dev/null 2>&1 || return 1
+	HW_STARTED_BY_US=1
+	trap hw_stop EXIT INT TERM
+
+	# Wait briefly for the OMX service pidfile to appear.
+	i=0
+	while [ "$i" -lt 20 ]; do
+		hw_available && return 0
+		i=$((i + 1))
+		sleep 1
+	done
+	hw_stop
+	return 1
 }
 
 # gst-droid installs a droidadec element with a higher rank than avdec_aac,
@@ -137,7 +167,7 @@ hw_url() {
 case "$1" in
 http://* | https://*)
 	[ "$#" -eq 1 ] || mpv_fallback "$@"
-	hw_available || mpv_fallback "$@"
+	hw_ensure_started || mpv_fallback "$@"
 	command -v yt-dlp >/dev/null 2>&1 || mpv_fallback "$@"
 
 	# Resolve the stream URLs before starting the player, so a video without
@@ -154,7 +184,7 @@ http://* | https://*)
 *)
 	[ "$#" -eq 1 ] || mpv_fallback "$@"
 	[ -f "$1" ] || mpv_fallback "$@"
-	hw_available || mpv_fallback "$@"
+	hw_ensure_started || mpv_fallback "$@"
 
 	case "$1" in
 	*.mp4 | *.m4v | *.mov | *.MP4 | *.M4V | *.MOV) ;;
