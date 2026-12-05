@@ -223,6 +223,26 @@ output-port reconfiguration that they themselves trigger.  Fixing this needs a
 different decode path (for example Codec2) or vendor-component changes, not a
 droidmedia backend tweak, so HEVC/VP9 remain on mpv software decode.
 
+### Vendor-log signatures (2026-12-05)
+
+To see the vendor OMX messages (normally lost because no `/dev/socket/logdw`
+listener exists), a temporary `/tmp` Python logd stand-in was bound to that
+socket, the service was restarted, one probe was run, then the socket and log
+were removed and the service was restarted.  No `/vendor` changes.
+
+| Codec / clip | Vendor result | What happens |
+| :--- | :--- | :--- |
+| H.264 720p High (6 s) | `h264_dec_init` OK, `InitHW OK`, decodes 177 frames | PortSettingsChanged still logs `MtkOmxVdecDecodeThread() WAIT timeout` / `HandlePortDisable() WAIT timeout`, but output buffers are freed/reconfigured and decoding continues (`rc=0`). |
+| HEVC 640x360 Main 8-bit 4:2:0 | first `h265_dec_init` fails: `Fail to open Vdec Drv H265 instance! -11`, `Error code -10`, `Cannot init driver`, then retry reaches `InitHW OK` | After PortSettingsChanged/reconfig the vendor decode thread enters a continuous `VCODEC_LOCKHW fail (VCodec_ValFd=0xb)` storm; no frames, input buffers are never returned (`rc=124`, gst sees `no free input buffer slot`). |
+| VP9 640x360 profile 0 / yuv420p | VP9 init succeeds: `ComponentInit (OMX.MTK.VIDEO.DECODER.VP9)`, `Get VP9 Decoder Handler`, `InitHW OK` | On output-port disable it deadlocks: `HandlePortDisable() ... LOCK timeout` and later `failed to enter Idle state (now Executing(3), aborting)`; `PORT 1 DISABLED confirmed (0)` after 15 s, no frames, input slots never returned. No H265-init failure and no LOCKHW storm. |
+
+This confirms VP9 and HEVC fail for different vendor-internal reasons, but share
+the same user-visible symptom: after `PortSettingsChanged` the component stops
+returning input/output work and the droidmedia input slots starve.  Because the
+failure is inside the proprietary MTK OMX/vcodec stack (and, for HEVC, also the
+kernel/driver init state), droidmedia-side input-buffer reclaim/replay is not a
+viable fix.
+
 ### VP9 profile trap (2026-12-04)
 
 The original VP9 probe was invalid.  `ffmpeg -c:v libvpx-vp9` fed from the
