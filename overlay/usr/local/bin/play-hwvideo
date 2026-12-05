@@ -98,7 +98,7 @@ hw_local() {
 			d.video_0 ! queue ! h264parse ! droidvdec \
 			! videoconvert ! xvimagesink force-aspect-ratio=true \
 			d.audio_0 ! queue ! decodebin ! audioconvert ! audioresample \
-			! "$AUDIO_SINK"
+			! audio/x-raw,rate=48000 ! "$AUDIO_SINK"
 	else
 		droid-media-run gst-launch-1.0 -q \
 			filesrc location="$input" ! qtdemux name=d \
@@ -119,7 +119,7 @@ hw_url() {
 			! videoconvert ! xvimagesink force-aspect-ratio=true \
 			souphttpsrc location="$audio_url" ! qtdemux name=a \
 			a.audio_0 ! queue ! decodebin ! audioconvert ! audioresample \
-			! "$AUDIO_SINK"
+			! audio/x-raw,rate=48000 ! "$AUDIO_SINK"
 	else
 		droid-media-run gst-launch-1.0 -q \
 			souphttpsrc location="$video_url" ! qtdemux name=v \
