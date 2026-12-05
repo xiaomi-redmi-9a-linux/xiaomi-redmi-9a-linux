@@ -38,10 +38,16 @@ if [ -z "$runtime_dir" ] && [ -d "/run/user/$(id -u)" ]; then
 fi
 
 AUDIO_SINK=
-if [ -S "$runtime_dir/pipewire-0" ]; then
-	AUDIO_SINK=pipewiresink
-elif [ -S "$runtime_dir/pulse/native" ] || [ -n "${PULSE_SERVER:-}" ]; then
+# Prefer PulseAudio when its socket exists: mpv's working --ao=pulse path uses
+# it, and on this MTK/pipewire stack pipewiresink can play at the wrong pitch
+# even when caps report 48kHz.  PipeWire's pulse socket and pipewiresink are
+# both safe (no raw ALSA mmap).
+if [ -S "$runtime_dir/pulse/native" ] || [ -n "${PULSE_SERVER:-}" ]; then
+	: "${PULSE_SERVER:=unix:$runtime_dir/pulse/native}"
+	export PULSE_SERVER
 	AUDIO_SINK=pulsesink
+elif [ -S "$runtime_dir/pipewire-0" ]; then
+	AUDIO_SINK=pipewiresink
 fi
 
 # mpv must never open raw ALSA either.  Use the Pulse socket when it exists;
