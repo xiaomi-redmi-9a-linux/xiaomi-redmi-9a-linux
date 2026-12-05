@@ -2,12 +2,10 @@
 # Sxmo's /usr/bin/sxmo_youtube.sh calls this helper for video results.
 #
 # Play H.264 video through the MTK hardware decoder (gst-droid's droidvdec)
-# and fall back to mpv for everything else: non-H.264 codecs, containers the
-# old vendor demuxer cannot handle, YouTube videos without an H.264 stream, or
-# when the media stack is not running.
-#
-# Hardware playback has no on-screen controls yet.  That is why mpv stays the
-# fallback rather than being replaced outright.
+# with a small GTK player (play/pause/seek/fullscreen) when a display is
+# available, and fall back to mpv for everything else: non-H.264 codecs,
+# containers the old vendor demuxer cannot handle, YouTube videos without an
+# H.264 stream, or when the media stack is not running.
 set -u
 
 if [ "$#" -lt 1 ]; then
@@ -119,15 +117,36 @@ hw_ensure_started() {
 GST_PLUGIN_FEATURE_RANK="${GST_PLUGIN_FEATURE_RANK:+$GST_PLUGIN_FEATURE_RANK,}droidadec:0"
 export GST_PLUGIN_FEATURE_RANK
 
+HW_PLAYER=${HW_PLAYER:-/usr/local/bin/hwvideo-player}
+
 hw_audio() {
 	[ -n "$AUDIO_SINK" ] || return 1
 	ffprobe -v error -select_streams a:0 -show_entries stream=codec_name \
 		-of default=nw=1:nk=1 "$1" 2>/dev/null | grep -q .
 }
 
+hw_has_gui_player() {
+	[ -n "${DISPLAY:-}" ] || return 1
+	command -v python3 >/dev/null 2>&1 || return 1
+	[ -x "$HW_PLAYER" ] || return 1
+}
+
 hw_local() {
 	input=$1
 	audio=$2
+	title=$(basename "$input")
+
+	if hw_has_gui_player; then
+		if [ "$audio" = yes ]; then
+			droid-media-run python3 "$HW_PLAYER" --file "$input" --has-audio \
+				--audio-sink "$AUDIO_SINK" --title "$title"
+		else
+			droid-media-run python3 "$HW_PLAYER" --file "$input" --title "$title"
+		fi
+		return $?
+	fi
+
+	# Headless fallback: no controls, but keeps hardware decode working.
 	if [ "$audio" = yes ]; then
 		droid-media-run gst-launch-1.0 -q \
 			filesrc location="$input" ! qtdemux name=d \
@@ -148,6 +167,19 @@ hw_local() {
 hw_url() {
 	video_url=$1
 	audio_url=${2:-}
+	title=${3:-YouTube}
+
+	if hw_has_gui_player; then
+		if [ -n "$audio_url" ] && [ -n "$AUDIO_SINK" ]; then
+			droid-media-run python3 "$HW_PLAYER" --video-url "$video_url" \
+				--audio-url "$audio_url" --audio-sink "$AUDIO_SINK" --title "$title"
+		else
+			droid-media-run python3 "$HW_PLAYER" --video-url "$video_url" --title "$title"
+		fi
+		return $?
+	fi
+
+	# Headless fallback.
 	if [ -n "$audio_url" ] && [ -n "$AUDIO_SINK" ]; then
 		droid-media-run gst-launch-1.0 -q \
 			souphttpsrc location="$video_url" ! qtdemux name=v \
@@ -178,7 +210,7 @@ http://* | https://*)
 	[ -n "$video_url" ] || mpv_fallback "$@"
 
 	start=$(date +%s)
-	hw_url "$video_url" "$audio_url"
+	hw_url "$video_url" "$audio_url" "$1"
 	rc=$?
 	;;
 *)

@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+import argparse
+import os
+import signal
+import sys
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkX11", "3.0")
+gi.require_version("Gst", "1.0")
+gi.require_version("GstVideo", "1.0")
+from gi.repository import Gdk, GLib, Gst, GstVideo, Gtk
+
+
+def fmt(ns):
+    if ns is None or ns < 0 or ns == Gst.CLOCK_TIME_NONE:
+        return "--:--"
+    s = int(ns / Gst.SECOND)
+    h, s = divmod(s, 3600)
+    m, s = divmod(s, 60)
+    if h:
+        return "%d:%02d:%02d" % (h, m, s)
+    return "%02d:%02d" % (m, s)
+
+
+def build_desc(args):
+    # Build pipeline without location values; locations are set as properties
+    # after parse_launch to avoid gst parse quoting issues (URLs contain '&').
+    sink = args.audio_sink.strip()
+    if args.video_url:
+        desc = (
+            "souphttpsrc name=vsrc ! qtdemux name=v "
+            "v.video_0 ! queue ! h264parse ! droidvdec ! videoconvert ! "
+            "xvimagesink name=vsink force-aspect-ratio=true sync=true "
+        )
+        if args.audio_url and sink:
+            desc += (
+                "souphttpsrc name=asrc ! qtdemux name=a "
+                "a.audio_0 ! queue ! decodebin ! audioconvert ! audioresample ! "
+                "audio/x-raw,rate=48000 ! {sink} sync=true"
+            ).format(sink=sink)
+        return desc
+
+    desc = (
+        "filesrc name=fsrc ! qtdemux name=d "
+        "d.video_0 ! queue ! h264parse ! droidvdec ! videoconvert ! "
+        "xvimagesink name=vsink force-aspect-ratio=true sync=true "
+    )
+    if args.has_audio and sink:
+        desc += (
+            "d.audio_0 ! queue ! decodebin ! audioconvert ! audioresample ! "
+            "audio/x-raw,rate=48000 ! {sink} sync=true"
+        ).format(sink=sink)
+    return desc
+
+
+def apply_locations(pipeline, args):
+    if args.video_url:
+        vsrc = pipeline.get_by_name("vsrc")
+        if vsrc:
+            vsrc.set_property("location", args.video_url)
+        asrc = pipeline.get_by_name("asrc")
+        if asrc and args.audio_url:
+            asrc.set_property("location", args.audio_url)
+    else:
+        fsrc = pipeline.get_by_name("fsrc")
+        if fsrc:
+            fsrc.set_property("location", os.path.abspath(args.file))
+
+
+class Player:
+    def __init__(self, args):
+        self.args = args
+        self.pipeline = None
+        self.duration = Gst.CLOCK_TIME_NONE
+        self.seeking = False
+        self.user_set_position = False
+        self._fs = False
+
+        self.win = Gtk.Window(title=args.title or "HW Video Player")
+        self.win.set_default_size(720, 480)
+        self.win.connect("destroy", self.quit)
+        self.win.connect("key-press-event", self.on_key)
+
+        vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.win.add(vbox)
+
+        self.video = Gtk.DrawingArea()
+        self.video.set_hexpand(True)
+        self.video.set_vexpand(True)
+        self.video.set_size_request(320, 240)
+        self.video.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.video.connect("button-press-event", self.on_video_click)
+        vbox.pack_start(self.video, True, True, 0)
+
+        controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        controls.set_margin_start(6)
+        controls.set_margin_end(6)
+        controls.set_margin_bottom(6)
+        vbox.pack_start(controls, False, False, 0)
+
+        self.btn_play = Gtk.Button(label="Pause")
+        self.btn_play.connect("clicked", lambda *_: self.toggle())
+        controls.pack_start(self.btn_play, False, False, 0)
+
+        self.btn_back = Gtk.Button(label="-10s")
+        self.btn_back.connect("clicked", lambda *_: self.seek_rel(-10))
+        controls.pack_start(self.btn_back, False, False, 0)
+
+        self.btn_fwd = Gtk.Button(label="+10s")
+        self.btn_fwd.connect("clicked", lambda *_: self.seek_rel(10))
+        controls.pack_start(self.btn_fwd, False, False, 0)
+
+        self.pos_label = Gtk.Label(label="00:00 / --:--")
+        controls.pack_start(self.pos_label, False, False, 4)
+
+        self.adjustment = Gtk.Adjustment(value=0, lower=0, upper=1000, step_increment=1, page_increment=10, page_size=0)
+        self.scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=self.adjustment)
+        self.scale.set_draw_value(False)
+        self.scale.set_hexpand(True)
+        self.scale.connect("button-press-event", self.on_seek_start)
+        self.scale.connect("button-release-event", self.on_seek_end)
+        controls.pack_start(self.scale, True, True, 0)
+
+        self.btn_fs = Gtk.Button(label="Fullscreen")
+        self.btn_fs.connect("clicked", lambda *_: self.toggle_fullscreen())
+        controls.pack_start(self.btn_fs, False, False, 0)
+
+        self.btn_quit = Gtk.Button(label="Quit")
+        self.btn_quit.connect("clicked", lambda *_: self.quit())
+        controls.pack_start(self.btn_quit, False, False, 0)
+
+        self.status = Gtk.Label(label="")
+        self.status.set_xalign(0)
+        self.status.set_margin_start(6)
+        self.status.set_margin_end(6)
+        vbox.pack_start(self.status, False, False, 0)
+
+    def start(self):
+        desc = build_desc(self.args)
+        print("hwvideo-player: pipeline:", desc, file=sys.stderr)
+        try:
+            self.pipeline = Gst.parse_launch(desc)
+        except GLib.Error as e:
+            print("hwvideo-player: pipeline parse error:", e, file=sys.stderr)
+            return 2
+
+        apply_locations(self.pipeline, self.args)
+
+        bus = self.pipeline.get_bus()
+        bus.add_signal_watch()
+        bus.connect("message::error", self.on_error)
+        bus.connect("message::eos", self.on_eos)
+        bus.connect("message::state-changed", self.on_state_changed)
+        bus.enable_sync_message_emission()
+        bus.connect("sync-message::element", self.on_sync_message)
+
+        self.win.show_all()
+        self.win.realize()
+        self.video.realize()
+        # Give xvimagesink the window handle early when possible.
+        sink = self.pipeline.get_by_name("vsink")
+        if sink and self.video.get_window() is not None:
+            try:
+                sink.set_window_handle(self.video.get_window().get_xid())
+            except Exception:
+                pass
+
+        ret = self.pipeline.set_state(Gst.State.PLAYING)
+        if ret == Gst.StateChangeReturn.FAILURE:
+            print("hwvideo-player: failed to start playback", file=sys.stderr)
+            # let bus error print if any, but we are not in main loop yet
+            msg = bus.timed_pop_filtered(2 * Gst.SECOND, Gst.MessageType.ERROR)
+            if msg:
+                err, dbg = msg.parse_error()
+                print("hwvideo-player: gst error:", err.message, file=sys.stderr)
+                if dbg:
+                    print((dbg or "")[:1200], file=sys.stderr)
+            return 1
+        self.btn_play.set_label("Pause")
+        GLib.timeout_add(500, self.update_position)
+        return 0
+
+    def on_sync_message(self, bus, msg):
+        if msg.get_structure() is None:
+            return
+        if GstVideo.is_video_overlay_prepare_window_handle_message(msg):
+            window = self.video.get_window()
+            if window is None:
+                return
+            try:
+                xid = window.get_xid()
+            except Exception:
+                return
+            msg.src.set_window_handle(xid)
+            msg.src.set_render_rectangle(0, 0, self.video.get_allocated_width(), self.video.get_allocated_height())
+
+    def toggle(self):
+        if not self.pipeline:
+            return
+        _, state, _ = self.pipeline.get_state(Gst.CLOCK_TIME_NONE)
+        if state == Gst.State.PLAYING:
+            self.pipeline.set_state(Gst.State.PAUSED)
+            self.btn_play.set_label("Play")
+        else:
+            self.pipeline.set_state(Gst.State.PLAYING)
+            self.btn_play.set_label("Pause")
+
+    def seek_rel(self, seconds):
+        if not self.pipeline:
+            return
+        ok, pos = self.pipeline.query_position(Gst.Format.TIME)
+        if not ok:
+            return
+        target = max(0, pos + int(seconds * Gst.SECOND))
+        if self.duration not in (Gst.CLOCK_TIME_NONE, None) and self.duration > 0:
+            target = min(target, max(0, self.duration - Gst.SECOND))
+        self.pipeline.seek_simple(
+            Gst.Format.TIME,
+            Gst.SeekFlags.FLUSH | Gst.SeekFlags.KEY_UNIT,
+            target,
+        )
+
+    def on_seek_start(self, *_):
+        self.seeking = True
+        return False
+
+    def on_seek_end(self, *_):
+        if self.seeking:
+            self.seeking = False
+            self.do_seek()
+        return False
+
+    def do_seek(self):
+        if not self.pipeline or self.duration in (Gst.CLOCK_TIME_NONE, None) or self.duration <= 0:
+            return
+        value = self.scale.get_value()
+        target = int((value / 1000.0) * self.duration)
+        self.pipeline.seek_simple(
+            Gst.Format.TIME,
+            Gst.SeekFlags.FLUSH | Gst.SeekFlags.KEY_UNIT,
+            target,
+        )
+
+    def update_position(self):
+        if not self.pipeline:
+            return False
+        ok, dur = self.pipeline.query_duration(Gst.Format.TIME)
+        if ok and dur > 0:
+            self.duration = dur
+        ok, pos = self.pipeline.query_position(Gst.Format.TIME)
+        if ok:
+            if self.duration not in (Gst.CLOCK_TIME_NONE, None) and self.duration > 0 and not self.seeking:
+                self.scale.set_value((pos / self.duration) * 1000.0)
+            self.pos_label.set_text("%s / %s" % (fmt(pos), fmt(self.duration)))
+        # keep overlay render rect in sync with widget size
+        try:
+            sink = self.pipeline.get_by_name("vsink")
+            if sink and self.video.get_window():
+                sink.set_render_rectangle(0, 0, self.video.get_allocated_width(), self.video.get_allocated_height())
+        except Exception:
+            pass
+        return True
+
+    def on_error(self, bus, msg):
+        err, dbg = msg.parse_error()
+        print("hwvideo-player: gst error:", err.message, file=sys.stderr)
+        if dbg:
+            print(dbg, file=sys.stderr)
+        self.status.set_text("Error: %s" % err.message)
+        # exit with failure so play-hwvideo can fallback if desired
+        self._exit_code = 1
+        GLib.idle_add(self.quit)
+
+    def on_eos(self, bus, msg):
+        self.status.set_text("End of stream")
+        if self.pipeline:
+            self.pipeline.set_state(Gst.State.READY)
+        self.btn_play.set_label("Play")
+        self._exit_code = 0
+
+    def on_state_changed(self, bus, msg):
+        if msg.src != self.pipeline:
+            return
+        _old, new, _pending = msg.parse_state_changed()
+        if new == Gst.State.PLAYING:
+            self.status.set_text("")
+
+    def toggle_fullscreen(self):
+        if self._fs:
+            self.win.unfullscreen()
+            self.btn_fs.set_label("Fullscreen")
+            self._fs = False
+        else:
+            self.win.fullscreen()
+            self.btn_fs.set_label("Unfullscreen")
+            self._fs = True
+
+    def on_video_click(self, _widget, event):
+        if event.type == Gdk.EventType.DOUBLE_BUTTON_PRESS:
+            self.toggle_fullscreen()
+        elif event.type == Gdk.EventType.BUTTON_PRESS:
+            self.toggle()
+        return True
+
+    def on_key(self, _widget, event):
+        key = Gdk.keyval_name(event.keyval)
+        if key in ("space", "p", "P"):
+            self.toggle()
+        elif key == "Left":
+            self.seek_rel(-10)
+        elif key == "Right":
+            self.seek_rel(10)
+        elif key == "Up":
+            self.seek_rel(60)
+        elif key == "Down":
+            self.seek_rel(-60)
+        elif key in ("f", "F11"):
+            self.toggle_fullscreen()
+        elif key in ("q", "Escape"):
+            self.quit()
+        return True
+
+    def quit(self, *_):
+        if self.pipeline:
+            self.pipeline.set_state(Gst.State.NULL)
+        Gtk.main_quit()
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Simple hardware H.264 video player (GTK/GStreamer/droidvdec)")
+    ap.add_argument("--file")
+    ap.add_argument("--video-url")
+    ap.add_argument("--audio-url")
+    ap.add_argument("--audio-sink", default="")
+    ap.add_argument("--has-audio", action="store_true")
+    ap.add_argument("--title", default="")
+    args = ap.parse_args()
+
+    if not args.file and not args.video_url:
+        print("hwvideo-player: missing --file or --video-url", file=sys.stderr)
+        return 2
+
+    Gst.init(None)
+    player = Player(args)
+    rc = player.start()
+    if rc != 0:
+        return rc
+
+    signal.signal(signal.SIGINT, lambda *_: GLib.idle_add(player.quit))
+    signal.signal(signal.SIGTERM, lambda *_: GLib.idle_add(player.quit))
+    Gtk.main()
+    return getattr(player, "_exit_code", 0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
