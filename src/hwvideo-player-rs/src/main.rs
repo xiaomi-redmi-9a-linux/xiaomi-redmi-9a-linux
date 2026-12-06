@@ -23,10 +23,11 @@ struct Args {
     audio_sink: Option<String>,
     has_audio: bool,
     title: String,
+    original: Option<String>,
 }
 
 fn parse_args() -> Args {
-    let mut args = Args { file: None, video_url: None, audio_url: None, audio_sink: None, has_audio: false, title: "HW Video Player (Rust)".to_string() };
+    let mut args = Args { file: None, video_url: None, audio_url: None, audio_sink: None, has_audio: false, title: "HW Video Player (Rust)".to_string(), original: None };
     let mut it = env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -35,6 +36,7 @@ fn parse_args() -> Args {
             "--audio-url" => args.audio_url = it.next(),
             "--audio-sink" => args.audio_sink = it.next(),
             "--title" => args.title = it.next().unwrap_or_else(|| args.title.clone()),
+            "--original" => args.original = it.next(),
             "--has-audio" => args.has_audio = true,
             _ => {}
         }
@@ -106,17 +108,29 @@ fn main() {
     let scale = gtk::Scale::new(gtk::Orientation::Horizontal, Some(&adjustment));
     scale.set_draw_value(false); scale.set_hexpand(true);
     let btn_fs = gtk::Button::with_label("Fullscreen");
+    let btn_mpv = gtk::Button::with_label("Open in mpv");
     let btn_quit = gtk::Button::with_label("Quit");
+
+    // MTK droidvdec/OMX seek is unreliable on this stack (accepted but no frames
+    // resume). Keep the UI honest; mpv is the default for seekable playback.
+    btn_back.set_sensitive(false);
+    btn_fwd.set_sensitive(false);
+    scale.set_sensitive(false);
+    btn_back.set_tooltip_text(Some("Seek is not supported by MTK hw decode on this device"));
+    btn_fwd.set_tooltip_text(Some("Seek is not supported by MTK hw decode on this device"));
+    scale.set_tooltip_text(Some("Seek is not supported by MTK hw decode on this device"));
+    btn_mpv.set_tooltip_text(Some("Open this video in mpv for reliable seeking"));
 
     controls.pack_start(&btn_play, false, false, 0);
     controls.pack_start(&btn_back, false, false, 0);
     controls.pack_start(&btn_fwd, false, false, 0);
     controls.pack_start(&pos_label, false, false, 4);
     controls.pack_start(&scale, true, true, 0);
+    controls.pack_start(&btn_mpv, false, false, 0);
     controls.pack_start(&btn_fs, false, false, 0);
     controls.pack_start(&btn_quit, false, false, 0);
 
-    let status = gtk::Label::new(Some(""));
+    let status = gtk::Label::new(Some("GPU hw decode (no reliable seek). Use mpv for seeking."));
     status.set_xalign(0.0); status.set_margin_start(6); status.set_margin_end(6);
     vbox.pack_start(&status, false, false, 0);
 
@@ -193,10 +207,29 @@ fn main() {
             if ok { status.set_text(&format!("Seek to {}", fmt_time(Some(t)))); } else { status.set_text("Seek failed (decoder/stream may not support seek)"); }
         })
     };
-    let seek_back = do_seek.clone(); btn_back.connect_clicked(move |_| seek_back(-10));
-    let seek_fwd = do_seek.clone(); btn_fwd.connect_clicked(move |_| seek_fwd(10));
+    let status_seek = status.clone();
+    btn_back.connect_clicked(move |_| { status_seek.set_text("Seek unsupported on MTK hw decode; use \"Open in mpv\"."); });
+    let status_seek = status.clone();
+    btn_fwd.connect_clicked(move |_| { status_seek.set_text("Seek unsupported on MTK hw decode; use \"Open in mpv\"."); });
+    let _ = do_seek; // keep helper (may be useful if hw seek becomes viable)
 
     let p = pipeline.clone(); btn_quit.connect_clicked(move |_| { let _ = p.set_state(gst::State::Null); gtk::main_quit(); });
+
+    // "Open in mpv" fallback for reliable seeking.
+    let original = args.original.clone().or_else(|| args.file.clone()).or_else(|| args.video_url.clone());
+    let p = pipeline.clone(); let status_mpv = status.clone();
+    btn_mpv.connect_clicked(move |_| {
+        let Some(src) = original.clone() else { status_mpv.set_text("No source available to open in mpv"); return; };
+        let _ = p.set_state(gst::State::Null);
+        // Run play-hwvideo with GPU disabled so it takes the mpv path.
+        let mut cmd = std::process::Command::new("/usr/local/bin/play-hwvideo");
+        cmd.arg(&src).env("HWVIDEO_FORCE_GPU", "0");
+        cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        match cmd.spawn() {
+            Ok(_) => gtk::main_quit(),
+            Err(e) => { eprintln!("hwvideo-player-rs: failed to launch mpv fallback: {e}"); status_mpv.set_text("Failed to launch mpv fallback"); }
+        }
+    });
 
     let win = window.clone(); let fs = fullscreen.clone(); let btn_fs_c = btn_fs.clone();
     btn_fs.connect_clicked(move |_| {
@@ -226,15 +259,11 @@ fn main() {
     });
 
     let p = pipeline.clone(); let bplay = btn_play.clone(); let status_k = status.clone(); let win_k = window.clone(); let fs_k = fullscreen.clone(); let btn_fs_k = btn_fs.clone();
-    let seek_back_k = do_seek.clone(); let seek_fwd_k = do_seek.clone();
     window.connect_key_press_event(move |_, ev| {
         use gdk::keys::constants as keys;
         match ev.keyval() {
-            keys::space | keys::p | keys::P => { let (_, state, _) = p.state(gst::ClockTime::NONE); if state == gst::State::Playing { let _ = p.set_state(gst::State::Paused); bplay.set_label("Play"); status_k.set_text("Paused"); } else { let _ = p.set_state(gst::State::Playing); bplay.set_label("Pause"); status_k.set_text(""); } }
-            keys::Left => seek_back_k(-10),
-            keys::Right => seek_fwd_k(10),
-            keys::Up => seek_fwd_k(60),
-            keys::Down => seek_back_k(-60),
+            keys::space | keys::p | keys::P => { let (_, state, _) = p.state(gst::ClockTime::NONE); if state == gst::State::Playing { let _ = p.set_state(gst::State::Paused); bplay.set_label("Play"); status_k.set_text("Paused"); } else { let _ = p.set_state(gst::State::Playing); bplay.set_label("Pause"); status_k.set_text("GPU hw decode (no reliable seek). Use mpv for seeking."); } }
+            keys::Left | keys::Right | keys::Up | keys::Down => { status_k.set_text("Seek unsupported on MTK hw decode; use \"Open in mpv\"."); }
             keys::f | keys::F11 => { if fs_k.get() { win_k.unfullscreen(); btn_fs_k.set_label("Fullscreen"); fs_k.set(false); } else { win_k.fullscreen(); btn_fs_k.set_label("Unfullscreen"); fs_k.set(true); } }
             keys::q | keys::Escape => { let _ = p.set_state(gst::State::Null); gtk::main_quit(); }
             _ => {}

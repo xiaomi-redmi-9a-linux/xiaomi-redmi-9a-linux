@@ -125,10 +125,8 @@ hw_ensure_started() {
 GST_PLUGIN_FEATURE_RANK="${GST_PLUGIN_FEATURE_RANK:+$GST_PLUGIN_FEATURE_RANK,}droidadec:0"
 export GST_PLUGIN_FEATURE_RANK
 
-# Default to the native Rust player (fast/light). Set HW_PLAYER to a different
-# binary, or to /usr/local/bin/hwvideo-player (Python/GTK) for the legacy UI.
+# GPU player UI. Rust is the default (light/fast).
 HW_PLAYER=${HW_PLAYER:-/usr/local/bin/hwvideo-player-rs}
-HW_PLAYER_PY=${HW_PLAYER_PY:-/usr/local/bin/hwvideo-player}
 
 hw_audio() {
 	[ -n "$AUDIO_SINK" ] || return 1
@@ -138,32 +136,13 @@ hw_audio() {
 
 hw_gui_cmd() {
 	[ -n "${DISPLAY:-}" ] || return 1
-	if [ -x "$HW_PLAYER" ]; then
-		case "$HW_PLAYER" in
-		*.py) command -v python3 >/dev/null 2>&1 && printf 'python3\n%s\n' "$HW_PLAYER" && return 0 ;;
-		*hwvideo-player) command -v python3 >/dev/null 2>&1 && printf 'python3\n%s\n' "$HW_PLAYER" && return 0 ;;
-		*) printf '%s\n' "$HW_PLAYER"; return 0 ;;
-		esac
-	fi
-	if [ -x "$HW_PLAYER_PY" ] && command -v python3 >/dev/null 2>&1; then
-		printf 'python3\n%s\n' "$HW_PLAYER_PY"
-		return 0
-	fi
-	return 1
+	[ -x "$HW_PLAYER" ] || return 1
+	printf '%s\n' "$HW_PLAYER"
 }
 
 hw_run_gui() {
-	cmd=$(hw_gui_cmd) || return 127
-	# cmd is one or two lines: [python3] <player>
-	case "$cmd" in
-	python3*$'\n'*)
-		player=${cmd#*$'\n'}
-		droid-media-run python3 "$player" "$@"
-		;;
-	*)
-		droid-media-run "$cmd" "$@"
-		;;
-	esac
+	player=$(hw_gui_cmd) || return 127
+	droid-media-run "$player" "$@"
 }
 
 hw_local() {
@@ -174,9 +153,9 @@ hw_local() {
 	if hw_gui_cmd >/dev/null 2>&1; then
 		if [ "$audio" = yes ]; then
 			hw_run_gui --file "$input" --has-audio \
-				--audio-sink "$AUDIO_SINK" --title "$title"
+				--audio-sink "$AUDIO_SINK" --title "$title" --original "$input"
 		else
-			hw_run_gui --file "$input" --title "$title"
+			hw_run_gui --file "$input" --title "$title" --original "$input"
 		fi
 		return $?
 	fi
@@ -207,9 +186,9 @@ hw_url() {
 	if hw_gui_cmd >/dev/null 2>&1; then
 		if [ -n "$audio_url" ] && [ -n "$AUDIO_SINK" ]; then
 			hw_run_gui --video-url "$video_url" \
-				--audio-url "$audio_url" --audio-sink "$AUDIO_SINK" --title "$title"
+				--audio-url "$audio_url" --audio-sink "$AUDIO_SINK" --title "$title" --original "${HW_ORIGINAL_URL:-$video_url}"
 		else
-			hw_run_gui --video-url "$video_url" --title "$title"
+			hw_run_gui --video-url "$video_url" --title "$title" --original "${HW_ORIGINAL_URL:-$video_url}"
 		fi
 		return $?
 	fi
@@ -240,6 +219,7 @@ http://* | https://*)
 
 	# Resolve the stream URLs before starting the player, so a video without
 	# an H.264 stream falls back to mpv without a failed gst run.
+	HW_ORIGINAL_URL=$1
 	urls=$(yt-dlp -q --no-warnings --no-playlist -f "$HW_YT_FORMAT" -g "$1" 2>/dev/null) || mpv_fallback "$@"
 	video_url=$(printf '%s\n' "$urls" | sed -n 1p)
 	audio_url=$(printf '%s\n' "$urls" | sed -n 2p)

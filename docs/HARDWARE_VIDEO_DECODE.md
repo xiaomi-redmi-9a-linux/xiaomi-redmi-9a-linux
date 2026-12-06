@@ -160,8 +160,10 @@ as the player: `filesrc ! qtdemux ! h264parse ! droidvdec ! fakesink sync=false`
 
 Conclusion: the MTK `droidvdec`/OMX path accepts seek/flush but does not resume
 producing decoded frames reliably after seek (local file or YouTube DASH path).
-The Rust/Python GPU players may show a seek request, but playback can stall.
-Use mpv (default) when seeking is required.
+The GPU player UI therefore disables seek controls by default and provides an
+"Open in mpv" action for reliable seeking (`HWVIDEO_ALLOW_SEEK=1` can re-enable
+the experimental seek controls for probes). Use mpv (default) when seeking is
+required.
 
 Install/rollback of the helper:
 
