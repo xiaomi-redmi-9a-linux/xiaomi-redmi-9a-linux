@@ -114,11 +114,18 @@ Two details matter for the audio branch:
 ## Player integration
 
 `/usr/local/bin/play-hwvideo` (source: `overlay/usr/local/bin/play-hwvideo`)
-now uses this pipeline for H.264 MP4/M4V/MOV files up to 1920x1088 and falls
-back to `mpv --vo=xv --ao=pulse` for everything else (VP9/HEVC/AV1, MKV/WebM,
-oversized frames, missing file, or media services not running).  If the Pulse
-socket is absent, mpv is given `--ao=null` rather than being allowed to reach
-raw ALSA.
+uses this pipeline for H.264 MP4/M4V/MOV files up to 1920x1088, but **only when
+GPU playback is explicitly enabled** (`$XDG_CACHE_HOME/sxmo/sxmo.gpuvideo`
+exists, toggled from Sxmo Config as "GPU Video Playback (seek limited)", or
+`HWVIDEO_FORCE_GPU=1`).  The default is `mpv --vo=xv --ao=pulse` because it is
+more complete (controls/seek) and lighter to operate as the normal path.  When
+GPU playback is enabled the GUI uses `hwvideo-player-rs` (Rust GTK3/GStreamer
+`droidvdec` player) with the Python `hwvideo-player` as fallback.
+
+It falls back to `mpv --vo=xv --ao=pulse` for VP9/HEVC/AV1, MKV/WebM, oversized
+frames, missing files, or when media services are not running/unavailable.  If
+the Pulse socket is absent, mpv is given `--ao=null` rather than being allowed
+to reach raw ALSA.
 
 For YouTube, the script asks `yt-dlp -g` for the separate DASH video/audio
 URLs and feeds both to a single `gst-launch-1.0` pipeline as two
@@ -139,8 +146,24 @@ droid-media-run gst-launch-1.0 -q \
     a.audio_0 ! queue ! decodebin ! audioconvert ! audioresample ! pipewiresink
 ```
 
-Hardware playback has no on-screen controls yet, which is why mpv remains the
-fallback rather than being removed.  Install/rollback of the helper:
+### Seek limitation (accepted, 2026-12-06)
+
+Hardware seek is **not reliable** on this stack and is treated as a known
+limitation (mpv remains the default for seekable playback).
+
+Probe (device, 2026-12-06, `droid-media-run` + on-demand OMX, same pipeline shape
+as the player: `filesrc ! qtdemux ! h264parse ! droidvdec ! fakesink sync=false`):
+
+* `/home/user/verify-loop15.mp4` (local H.264 320x240, 16 s): `seek_simple(FLUSH|KEY_UNIT, 8s)` returned `True`, but `query_position` stayed `False/-1` and **0 buffers** flowed after seek.
+* `/tmp/probe720.mp4` (local H.264): same result (`seek_simple` True, no buffers/position after seek).
+* Earlier YouTube DASH probe (`souphttpsrc+qtdemux` dual video/audio pipeline): sinks reported seekable but seek returned `False` and position kept advancing.
+
+Conclusion: the MTK `droidvdec`/OMX path accepts seek/flush but does not resume
+producing decoded frames reliably after seek (local file or YouTube DASH path).
+The Rust/Python GPU players may show a seek request, but playback can stall.
+Use mpv (default) when seeking is required.
+
+Install/rollback of the helper:
 
 ```sh
 install -m 755 overlay/usr/local/bin/play-hwvideo /usr/local/bin/play-hwvideo
