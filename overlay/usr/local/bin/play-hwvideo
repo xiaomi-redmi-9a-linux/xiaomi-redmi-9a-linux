@@ -13,6 +13,14 @@ if [ "$#" -lt 1 ]; then
 	exit 1
 fi
 
+# Video playback backend: default is mpv (stable, supports seek). Enable
+# "GPU video playback" in Sxmo Config to use the MTK hardware decoder
+# (droidvdec) via the Rust/GTK player.  HWVIDEO_FORCE_GPU=1 overrides.
+hw_gpu_enabled() {
+	[ "${HWVIDEO_FORCE_GPU:-}" = 1 ] && return 0
+	[ -e "${XDG_CACHE_HOME:-${HOME:-}/.cache}/sxmo/sxmo.gpuvideo" ]
+}
+
 # YouTube's default "best" format can be 4K AV1, which cannot be decoded
 # smoothly on MT6765.  This cap is for the mpv fallback; local files are
 # unaffected because the option only applies to YouTube URLs.
@@ -117,7 +125,10 @@ hw_ensure_started() {
 GST_PLUGIN_FEATURE_RANK="${GST_PLUGIN_FEATURE_RANK:+$GST_PLUGIN_FEATURE_RANK,}droidadec:0"
 export GST_PLUGIN_FEATURE_RANK
 
-HW_PLAYER=${HW_PLAYER:-/usr/local/bin/hwvideo-player}
+# Default to the native Rust player (fast/light). Set HW_PLAYER to a different
+# binary, or to /usr/local/bin/hwvideo-player (Python/GTK) for the legacy UI.
+HW_PLAYER=${HW_PLAYER:-/usr/local/bin/hwvideo-player-rs}
+HW_PLAYER_PY=${HW_PLAYER_PY:-/usr/local/bin/hwvideo-player}
 
 hw_audio() {
 	[ -n "$AUDIO_SINK" ] || return 1
@@ -125,10 +136,34 @@ hw_audio() {
 		-of default=nw=1:nk=1 "$1" 2>/dev/null | grep -q .
 }
 
-hw_has_gui_player() {
+hw_gui_cmd() {
 	[ -n "${DISPLAY:-}" ] || return 1
-	command -v python3 >/dev/null 2>&1 || return 1
-	[ -x "$HW_PLAYER" ] || return 1
+	if [ -x "$HW_PLAYER" ]; then
+		case "$HW_PLAYER" in
+		*.py) command -v python3 >/dev/null 2>&1 && printf 'python3\n%s\n' "$HW_PLAYER" && return 0 ;;
+		*hwvideo-player) command -v python3 >/dev/null 2>&1 && printf 'python3\n%s\n' "$HW_PLAYER" && return 0 ;;
+		*) printf '%s\n' "$HW_PLAYER"; return 0 ;;
+		esac
+	fi
+	if [ -x "$HW_PLAYER_PY" ] && command -v python3 >/dev/null 2>&1; then
+		printf 'python3\n%s\n' "$HW_PLAYER_PY"
+		return 0
+	fi
+	return 1
+}
+
+hw_run_gui() {
+	cmd=$(hw_gui_cmd) || return 127
+	# cmd is one or two lines: [python3] <player>
+	case "$cmd" in
+	python3*$'\n'*)
+		player=${cmd#*$'\n'}
+		droid-media-run python3 "$player" "$@"
+		;;
+	*)
+		droid-media-run "$cmd" "$@"
+		;;
+	esac
 }
 
 hw_local() {
@@ -136,12 +171,12 @@ hw_local() {
 	audio=$2
 	title=$(basename "$input")
 
-	if hw_has_gui_player; then
+	if hw_gui_cmd >/dev/null 2>&1; then
 		if [ "$audio" = yes ]; then
-			droid-media-run python3 "$HW_PLAYER" --file "$input" --has-audio \
+			hw_run_gui --file "$input" --has-audio \
 				--audio-sink "$AUDIO_SINK" --title "$title"
 		else
-			droid-media-run python3 "$HW_PLAYER" --file "$input" --title "$title"
+			hw_run_gui --file "$input" --title "$title"
 		fi
 		return $?
 	fi
@@ -169,12 +204,12 @@ hw_url() {
 	audio_url=${2:-}
 	title=${3:-YouTube}
 
-	if hw_has_gui_player; then
+	if hw_gui_cmd >/dev/null 2>&1; then
 		if [ -n "$audio_url" ] && [ -n "$AUDIO_SINK" ]; then
-			droid-media-run python3 "$HW_PLAYER" --video-url "$video_url" \
+			hw_run_gui --video-url "$video_url" \
 				--audio-url "$audio_url" --audio-sink "$AUDIO_SINK" --title "$title"
 		else
-			droid-media-run python3 "$HW_PLAYER" --video-url "$video_url" --title "$title"
+			hw_run_gui --video-url "$video_url" --title "$title"
 		fi
 		return $?
 	fi
@@ -199,6 +234,7 @@ hw_url() {
 case "$1" in
 http://* | https://*)
 	[ "$#" -eq 1 ] || mpv_fallback "$@"
+	hw_gpu_enabled || mpv_fallback "$@"
 	hw_ensure_started || mpv_fallback "$@"
 	command -v yt-dlp >/dev/null 2>&1 || mpv_fallback "$@"
 
@@ -216,6 +252,7 @@ http://* | https://*)
 *)
 	[ "$#" -eq 1 ] || mpv_fallback "$@"
 	[ -f "$1" ] || mpv_fallback "$@"
+	hw_gpu_enabled || mpv_fallback "$@"
 	hw_ensure_started || mpv_fallback "$@"
 
 	case "$1" in

@@ -97,6 +97,9 @@ case "$WMCLASS" in
 				superd_service_isrunning sxmo_adaptivebrightness &&
 				printf "%s" "$icon_ton" || printf "%s" "$icon_tof"
 			) ^ 1 ^ supertoggle_daemon sxmo_adaptivebrightness
+			$icon_mvi GPU Video Playback (seek limited) $(
+				[ -e "$XDG_CACHE_HOME/sxmo/sxmo.gpuvideo" ] && printf "%s" "$icon_ton" || printf "%s" "$icon_tof"
+			) ^ 1 ^ (rm "$XDG_CACHE_HOME/sxmo/sxmo.gpuvideo" 2>/dev/null || (mkdir -p "$XDG_CACHE_HOME/sxmo" && touch "$XDG_CACHE_HOME/sxmo/sxmo.gpuvideo")); sxmo_notify_user.sh 'GPU video toggled (MTK hw decode). YouTube DASH seek may fail; mpv default is best for seek.' 
 			$icon_trm Hooks                      ^ 0 ^ sxmo_hookmenu.sh
 			$icon_upc Upgrade Pkgs               ^ 0 ^ sxmo_terminal.sh sxmo_upgrade.sh
 			$icon_sfl Migrate configuration      ^ 0 ^ sxmo_terminal.sh sxmo_migrate.sh

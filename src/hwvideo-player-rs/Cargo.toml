@@ -1,0 +1,20 @@
+﻿[package]
+name = "hwvideo-player-rs"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+glib = "0.18"
+gtk = "0.18"
+gdk = "0.18"
+gdk-sys = "0.18"
+gdkx11 = "0.18"
+gstreamer = "0.21"
+gstreamer-video = "0.21"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
