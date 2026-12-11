@@ -1,9 +1,36 @@
 #!/bin/sh
 # Complete wpa_supplicant / nl80211 -> nmcli compatibility bridge for Sxmo
+# Lightweight: caches iw link result briefly to reduce wakeups/forks from statusbar polling.
 
 args="$*"
+CACHE="/tmp/nmcli-wifi-cache.$$.$(id -u)"
+# shared cache per user (best effort)
+CACHE="/tmp/nmcli-wifi-cache.$(id -u)"
+CACHE_TTL=2
+
+now() { date +%s 2>/dev/null || echo 0; }
 
 get_wifi_info() {
+    [ -n "$WIFI_INFO_LOADED" ] && return 0
+    WIFI_INFO_LOADED=1
+    WIFI_CONNECTED=0
+    WIFI_SSID=""
+    WIFI_SIGNAL=0
+
+    ts=0
+    if [ -r "$CACHE" ]; then
+        # shellcheck disable=SC1090
+        . "$CACHE" 2>/dev/null || true
+        ts=${CACHE_TS:-0}
+    fi
+    cur=$(now)
+    if [ -n "$ts" ] && [ $((cur - ts)) -lt "$CACHE_TTL" ] 2>/dev/null && [ -n "${CACHE_OK:-}" ]; then
+        WIFI_CONNECTED=${CACHE_CONNECTED:-0}
+        WIFI_SSID=${CACHE_SSID:-}
+        WIFI_SIGNAL=${CACHE_SIGNAL:-0}
+        return 0
+    fi
+
     link=$(iw dev wlan0 link 2>/dev/null)
     if echo "$link" | grep -q "Connected to"; then
         WIFI_CONNECTED=1
@@ -22,6 +49,21 @@ get_wifi_info() {
         WIFI_SSID=""
         WIFI_SIGNAL=0
     fi
+
+    tmp="$CACHE.tmp"
+    {
+        printf 'CACHE_TS=%s\n' "$cur"
+        printf 'CACHE_OK=1\n'
+        printf 'CACHE_CONNECTED=%s\n' "$WIFI_CONNECTED"
+        printf 'CACHE_SSID=%s\n' "$(printf '%s' "$WIFI_SSID" | sed "s/'/'\\\\''/g")"
+        printf 'CACHE_SIGNAL=%s\n' "$WIFI_SIGNAL"
+    } > "$tmp" 2>/dev/null && mv "$tmp" "$CACHE" 2>/dev/null || rm -f "$tmp" 2>/dev/null || true
+}
+
+emit_device_status() {
+    get_wifi_info
+    echo "wifi"
+    echo "wlan0"
 }
 
 case "$args" in
@@ -51,8 +93,7 @@ case "$args" in
         fi
         ;;
     *"GENERAL.TYPE,GENERAL.DEVICE"*)
-        echo "wifi"
-        echo "wlan0"
+        emit_device_status
         ;;
     *"GENERAL.TYPE"*)
         echo "wifi"
@@ -66,6 +107,7 @@ case "$args" in
     *"device monitor"*|*"d monitor"*)
         last_state=""
         emit_state() {
+            WIFI_INFO_LOADED=""
             get_wifi_info
             if [ "$WIFI_CONNECTED" = "1" ]; then
                 new_state="connected"
@@ -87,6 +129,7 @@ case "$args" in
                             ;;
                     esac
                 done
+                # iw event can exit when interface/rfkill changes; back off briefly
                 sleep 5
                 emit_state
             done

@@ -1,0 +1,44 @@
+# Runtime stabilization (2026-12-11)
+
+This pass focused on low-risk userspace/runtime stabilization for the 2GB Redmi 9A (MT6765) Alpine/Sxmo image. No `/dev/mmcblk0*` changes, no `/vendor` changes, no boot image flash.
+
+## What changed
+
+### 1) `nmcli` bridge made lighter (`overlay/usr/local/bin/nmcli`)
+- Caches `iw dev wlan0 link` results briefly (`/tmp/nmcli-wifi-cache.<uid>`, TTL 2s).
+- Reuses parsed Wi-Fi state across repeated statusbar queries in the same refresh window.
+- Keeps event-driven `device monitor` behavior via `iw event`; emits state only on transitions and backs off 5s if `iw event` exits.
+
+Why: Sxmo statusbar/network hooks call `nmcli` frequently; caching reduces repeated fork/exec and Wi-Fi link parsing overhead.
+
+### 2) Sxmo monitor loops made less bursty
+- `overlay/usr/bin/sxmo_networkmonitor.sh`
+  - Consumes bridge monitor output directly and refreshes statusbar/hooks only when state actually changes (dedup).
+- `overlay/usr/bin/sxmo_battery_monitor.sh`
+  - Debounces battery/display-device updates (10s minimum gap) to avoid frequent hook wakeups on noisy upower events.
+- `overlay/usr/bin/sxmo_soundmonitor.sh`
+  - Adds a small backoff (`sleep 2`) when `pactl` is not ready or `pactl subscribe` exits.
+
+Why: reduces idle wakeups/respawn churn while preserving event-driven behavior.
+
+### 3) Conservative runtime tuning (new)
+- `overlay/etc/sysctl.d/99-blossom-runtime.conf`
+  - `vm.swappiness=10` (safe default even with no swap)
+  - SD-friendly dirty/writeback settings (`dirty_writeback_centisecs=300`, `dirty_expire_centisecs=1500`, ratios tuned)
+- `overlay/etc/init.d/blossom-runtime-tuning`
+  - Sets CPU governor to `schedutil` (best-effort per policy)
+  - Lowers console printk verbosity (`4 4 1 7`)
+
+## On-device validation (2026-12-11)
+
+- Backed up originals on-device before deploy (`/root/backup-*` on SD rootfs).
+- Installed updated scripts and restarted Sxmo user services (`sxmo_networkmonitor`, `sxmo_battery_monitor`, `sxmo_soundmonitor`).
+- Verified services came back `started` and expected processes were present (`nmcli device monitor`, `iw event`, `upower -m`, `pactl subscribe`).
+- Verified nmcli bridge output still reports active Wi-Fi and signal.
+- Applied sysctl/runtime tuning successfully; `blossom-runtime-tuning` added to default runlevel.
+
+## Known observations (not fixed in this pass)
+- `dmesg` still shows historical `ath9k_htc` crash traces from pre-fix boot/session and recurring `retire_sysctl_set.cold` warnings (netns/sysctl path).
+- Charger stack logs occasional `CDP, timeout` / `PD_HW_FAIL` notifier messages.
+
+These need separate kernel-side tracing/fixes; keep monitoring after this userspace stabilization pass.

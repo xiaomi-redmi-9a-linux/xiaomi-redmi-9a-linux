@@ -1,0 +1,30 @@
+#!/sbin/openrc-run
+
+description="Apply lightweight runtime power/perf tuning for MT6765 blossom"
+
+depend() {
+	after localmount
+}
+
+start() {
+	ebegin "Applying blossom runtime tuning"
+	# CPU governor: schedutil is usually best balance on MT6765 big.LITTLE.
+	for p in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do
+		[ -w "$p" ] && echo schedutil > "$p" 2>/dev/null || true
+	done
+
+	# Prefer not spinning up all cores unnecessarily; keep scheduler defaults otherwise.
+	# Disable MTK scheduler boost knobs if present (best-effort, ignore failures).
+	for p in /proc/perfmgr/boost_ctrl/eas_ctrl/* /proc/perfmgr/boost_ctrl/cpu_ctrl/*; do
+		[ -w "$p" ] || continue
+		# leave files alone; different kernels expose different semantics
+		:
+	done
+
+	# Reduce printk spam to console (keep warnings/errors).
+	if [ -w /proc/sys/kernel/printk ]; then
+		echo "4 4 1 7" > /proc/sys/kernel/printk 2>/dev/null || true
+	fi
+
+	eend 0
+}

@@ -28,8 +28,9 @@ notify_mic_volume_change() {
 	lastmicvol="$micvol"
 }
 
+# Avoid tight respawn loops when PipeWire/Pulse is not ready.
 while ! pactl info >/dev/null 2>&1; do
-	sleep 1
+	sleep 2
 done
 
 while true; do
@@ -43,5 +44,6 @@ while true; do
 				;;
 		esac
 	done
-	sleep 1
+	# pactl subscribe exited (pipewire restart etc.) - back off before retry.
+	sleep 2
 done
