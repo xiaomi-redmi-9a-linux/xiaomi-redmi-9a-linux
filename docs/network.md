@@ -133,3 +133,13 @@ DNS resolvers are maintained in `/etc/resolv.conf`:
 nameserver 1.1.1.1
 nameserver 192.168.1.1
 ```
+﻿
+## USB Wi-Fi deauth tool (authorized testing)
+
+For authorized security testing with an external USB Wi-Fi adapter, this workspace includes a native GTK3 tool (`wifi-deauth-rs`) launched from the Sxmo menu as **Wi-Fi Deauth (USB)**.
+
+- USB adapters only (`wlan0/ap0/p2p0` are refused)
+- Uses `iw` for scan/mode/channel and `aireplay-ng` for deauth
+- Runs as root via `doas` launcher
+
+See [`docs/wifi-deauth.md`](./wifi-deauth.md) for details and the AR9271 (`ath9k_htc`) kernel oops fix.

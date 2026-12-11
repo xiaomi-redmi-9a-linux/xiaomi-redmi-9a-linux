@@ -1,0 +1,11 @@
+﻿[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Wi-Fi Deauth (USB)
+GenericName=Wi-Fi Deauth Tool
+Comment=Authorized Wi-Fi deauth testing (USB adapter only)
+Exec=/usr/local/bin/wifi-deauth-gui
+Icon=network-wireless
+Terminal=false
+Categories=Network;Utility;Security;
+Keywords=wifi;wireless;deauth;aireplay;monitor;

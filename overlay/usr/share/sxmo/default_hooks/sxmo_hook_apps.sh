@@ -69,6 +69,7 @@ write_line_app flare "$icon_msg Flare" "flare"
 write_line_app flowtime "$icon_hrg Flowtime" "flowtime"
 write_line_app foliate "$icon_bok Foliate" "foliate"
 write_line_app fm_radio_gui "$icon_rad FM Radio" "/usr/local/bin/fm_radio_gui"
+write_line_app wifi-deauth-gui "$icon_wif Wi-Fi Deauth (USB)" "/usr/local/bin/wifi-deauth-gui"
 ( [ -n "$WAYLAND_DISPLAY" ] && command -v foot >/dev/null) && \
 	write_line "$icon_trm Foot" "foot $SHELL"
 write_line_app foxtrotgps "$icon_gps Foxtrotgps" "foxtrotgps"

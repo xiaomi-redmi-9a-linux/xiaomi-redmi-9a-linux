@@ -1,0 +1,3 @@
+﻿#!/bin/sh
+# Wifi deauth GUI launcher (USB adapter only). Runs as root for monitor/deauth.
+exec doas /usr/local/bin/wifi-deauth-rs
