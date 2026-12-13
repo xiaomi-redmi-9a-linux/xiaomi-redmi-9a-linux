@@ -74,5 +74,9 @@ was actually running, and OpenRC had lost track of it. The cause was a parallel
 boot race between the `default` runlevel and tinydm's `want elogind`
 dependency. Fixed by making tinydm `need` elogind and by capturing elogind's
 stderr to `/var/log/elogind.log`. See
-[elogind-supervision.md](elogind-supervision.md). Validation is pending the
-next reboot.
+[elogind-supervision.md](elogind-supervision.md).
+
+After the next reboot: `elogind [ started ]` with a live
+`/run/openrc/supervise-elogind.ctl`, no failed marker, a single supervised
+`elogind` process, an empty `/var/log/elogind.log`, and all other `default`
+services started.

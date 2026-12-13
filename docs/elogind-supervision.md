@@ -73,19 +73,25 @@ Both files are installed on the device (originals backed up to
 
 ## Validation
 
-After the next boot:
+Rebooted with the fix deployed (kernel unchanged, `#6`), uptime 0 min:
 
 ```sh
-rc-status default | grep elogind        # [ started ]
-rc-service elogind status               # * status: started
-cat /run/elogind.pid                    # pid of elogind-daemon
-ls /run/supervise-elogind.ctl           # control socket present
-pgrep -a elogind                        # single elogind-daemon
-cat /var/log/elogind.log 2>/dev/null    # no "already running" lines
-loginctl list-sessions                  # c1 user seat0 active
+rc-service elogind status        # * status: started
+rc-status default                # elogind [ started 00:00:12 (0) ], tinydm [ started ]
+pgrep -a elogind                 # 1505 /usr/libexec/elogind/elogind  (single, ppid 1503)
+ls /run/openrc/supervise-elogind.ctl   # control socket present
+ls /run/openrc/failed/elogind          # gone
+cat /var/log/elogind.log               # empty (no "already running" lines)
+loginctl list-sessions                 # c1 1000 user seat0 - active
 ```
 
-`rc-status` should stay `started` after a manual
-`rc-service elogind status` and after a fresh boot; if the log shows
-`elogind is already running as PID <n>` again, something else is starting
-elogind in parallel and the log will name the situation.
+`/run/openrc/daemons/elogind/001` now records the supervised command
+(`exec=/usr/libexec/elogind/elogind`), the failed marker is gone, and every
+other `default` service is started with no non-started entries.  The session,
+Xorg and Wi-Fi came back normally.
+
+Note: this Alpine build does not leave `/run/elogind.pid` behind (the
+supervisor tracks the child directly and keeps its own state under
+`/run/openrc/`), so a missing/foreign pidfile is not a reliable health check.
+The authoritative checks are `rc-service elogind status`, the
+`/run/openrc/supervise-elogind.ctl` socket, and `/var/log/elogind.log`.
