@@ -63,12 +63,27 @@ Add the missing `break` and initialise `val->intval` to 0 when `gm` is NULL.
 The property now reports the DLPT shutdown flag (0 in normal operation) instead
 of an error.
 
-## Validation after flashing
+## Validation
+
+Flashed `out-linux/boot-linux.img` (kernel `#6`, build stamp
+`Sun Dec 13 03:03:07 UTC 2026`) and verified on the device:
 
 ```sh
-dmesg | grep -c "duplicate filename '/module/tee/version'"  # expect: 0
-dmesg | grep -c "failed to report \`energy_empty'"           # expect: 0
-cat /sys/class/power_supply/mtk-gauge/energy_empty           # expect: 0
-cat /sys/module/tee/version                                  # expect: 1.0
-dmesg | grep -c 'WARNING:'                                   # expect: 0
+uname -v                                                      # #6 ... Dec 13 03:03:07 UTC 2026
+dmesg | grep -c "duplicate filename '/module/tee/version'"    # 0
+dmesg | grep -c "failed to report \`energy_empty'"             # 0
+cat /sys/class/power_supply/mtk-gauge/energy_empty             # 0
+cat /sys/module/tee/version                                    # 1.0
+dmesg | grep -c 'WARNING:'                                     # 0
+dmesg | grep -c 'Call trace'                                   # 0
 ```
+
+`dmesg` on the fresh boot contains no `WARNING:`, `BUG:`, `Oops` or `Call
+trace` lines at all, so the sysfs stack dump that used to fire during
+`param_sysfs_init()` is gone. `retire_sysctl_set` warnings also stay at 0.
+
+120 s idle sample after this flash: 4.37% aggregate non-idle CPU across 8
+cores (Xorg ~24% of one core, PowerVR MISR kworkers ~4 jiffies/s), 167 MB
+used of 2.8 GB, no swap, load 0.53 -> 0.47. This matches the 4.33% sample
+taken after kernel `#5`; the two cosmetic fixes do not affect idle
+behaviour.
