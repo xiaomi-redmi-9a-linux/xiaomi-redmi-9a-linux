@@ -1,0 +1,6 @@
+# Keep elogind's own stderr in a file so duplicate-start problems are
+# visible.  Without syslogd on this image elogind logs go nowhere, which hid
+# the "elogind is already running as PID <n>" errors that made the
+# supervise-daemon respawn loop give up and mark the service failed.
+output_log="/var/log/elogind.log"
+error_log="/var/log/elogind.log"

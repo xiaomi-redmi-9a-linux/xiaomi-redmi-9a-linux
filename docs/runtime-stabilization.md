@@ -66,3 +66,13 @@ Two remaining one-shot boot messages are silenced: the duplicated
 `/sys/module/tee/version` attribute and the `energy_empty` property
 fallthrough in the MT6357 gauge. Both are cosmetic and do not change runtime
 behaviour; see [kernel-log-cleanup.md](kernel-log-cleanup.md).
+
+## elogind supervision fix (2026-12-13)
+
+`rc-status` used to report `elogind [ failed ]` on every boot while the daemon
+was actually running, and OpenRC had lost track of it. The cause was a parallel
+boot race between the `default` runlevel and tinydm's `want elogind`
+dependency. Fixed by making tinydm `need` elogind and by capturing elogind's
+stderr to `/var/log/elogind.log`. See
+[elogind-supervision.md](elogind-supervision.md). Validation is pending the
+next reboot.
