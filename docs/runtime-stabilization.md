@@ -42,3 +42,11 @@ Why: reduces idle wakeups/respawn churn while preserving event-driven behavior.
 - Charger stack logs occasional `CDP, timeout` / `PD_HW_FAIL` notifier messages.
 
 These need separate kernel-side tracing/fixes; keep monitoring after this userspace stabilization pass.
+
+## Kernel follow-up (2026-12-13)
+
+The netns `retire_sysctl_set` warning is now fixed in
+`kernel_xiaomi_blossom_linux` (per-net `net/optr` sysctl header is unregistered
+on namespace exit). See [kernel-netns-sysctl.md](kernel-netns-sysctl.md) for the
+root cause, patch details, flash/validation steps, and the analysis showing the
+charger/PD messages are benign low-frequency logs.
