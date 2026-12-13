@@ -59,3 +59,10 @@ After the fix was flashed (kernel `#5`):
   8 cores (Xorg ~24% of one core, PowerVR MISR kworkers ~4 jiffies/s),
   168 MB used of 2.8 GB, no swap, load settled 0.49 -> 0.36.
 - All default-runlevel services started, none crashed.
+
+## Kernel log cleanup (2026-12-13)
+
+Two remaining one-shot boot messages are silenced: the duplicated
+`/sys/module/tee/version` attribute and the `energy_empty` property
+fallthrough in the MT6357 gauge. Both are cosmetic and do not change runtime
+behaviour; see [kernel-log-cleanup.md](kernel-log-cleanup.md).
