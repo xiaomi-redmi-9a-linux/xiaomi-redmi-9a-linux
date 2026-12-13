@@ -49,14 +49,19 @@ lifetime rules for that table.
 
 ## Validation
 
-After flashing the rebuilt `out-linux/boot-linux.img`:
+Flashed `out-linux/boot-linux.img` (kernel `#5`, build stamp
+`Sun Dec 13 02:23:35 UTC 2026`) and verified on the device:
 
 ```sh
 for i in $(seq 1 20); do unshare -n true; done
-dmesg | grep -c retire_sysctl_set      # expect: 0
-dmesg | grep -c 'WARNING:'             # expect: 0 (fresh boot)
-cat /proc/sys/net/optr                 # still present in each namespace
+dmesg | grep -c retire_sysctl_set      # 0
+dmesg | grep -c 'WARNING:'             # 0
+cat /proc/sys/net/optr                 # 0
 ```
+
+A follow-up stress run of 50 additional `unshare -n true` invocations left
+`retire_sysctl_set` and `WARNING:` counts at 0, and
+`unshare -n cat /proc/sys/net/optr` still returns `0`.
 
 `/proc/sys/net/optr` must keep working: it is read by the MTK IPv6
 VZW/ATT/RS-interval quirks in `net/ipv6/addrconf.c` and

@@ -50,3 +50,12 @@ The netns `retire_sysctl_set` warning is now fixed in
 on namespace exit). See [kernel-netns-sysctl.md](kernel-netns-sysctl.md) for the
 root cause, patch details, flash/validation steps, and the analysis showing the
 charger/PD messages are benign low-frequency logs.
+
+After the fix was flashed (kernel `#5`):
+
+- `dmesg` contains 0 `WARNING:`/`BUG:` entries on a fresh boot, and 50 more
+  `unshare -n true` runs produce no `retire_sysctl_set` warnings.
+- 120 s idle sample shortly after boot: 4.33% aggregate non-idle CPU across
+  8 cores (Xorg ~24% of one core, PowerVR MISR kworkers ~4 jiffies/s),
+  168 MB used of 2.8 GB, no swap, load settled 0.49 -> 0.36.
+- All default-runlevel services started, none crashed.
