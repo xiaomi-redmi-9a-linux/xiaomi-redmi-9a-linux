@@ -80,3 +80,18 @@ After the next reboot: `elogind [ started ]` with a live
 `/run/openrc/supervise-elogind.ctl`, no failed marker, a single supervised
 `elogind` process, an empty `/var/log/elogind.log`, and all other `default`
 services started.
+
+## Battery percentage / charger reporting (2026-12-13)
+
+"Charger detection and battery percentage are slow, and the battery status
+drops drastically" turned out to be two kernel-side defects, not a charger
+problem: plug/unplug is detected in the same second (verified with a 0.5 s
+`udevadm`/sysfs trace), but nothing published the battery state between plug
+events, and the capacity was derived from terminal voltage alone, which reads
+~15-20 points high while charging and collapses on unplug.
+
+Fixed in `kernel_xiaomi_blossom_linux/drivers/power/supply/mtk_battery.c`: a
+15 s periodic refresh work item now emits `power_supply_changed()`, and the
+SoC estimator is now hybrid (coulomb counter primary, slow relaxed-OCV
+correction). See [battery-charging.md](battery-charging.md) for the
+measurements, the estimator design and the post-flash validation steps.
