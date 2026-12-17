@@ -556,3 +556,130 @@ Vulkan HAL: instance creation succeeded while Android's loader could not see
 whitelist above resolves the HAL and `vulkaninfo` exits 0 with the PowerVR
 device. The `libminisf` HWC message remains nonfatal and does not affect the
 validated GLX or Vulkan paths.
+
+---
+
+## 8. Mesa PVR Vulkan Driver (Alternative to Vendor HAL)
+
+### Overview
+
+A custom Mesa PVR Vulkan driver has been developed as an alternative to the proprietary PowerVR vendor Vulkan HAL. This driver is located in the workspace at [`mesa-pvr/`](../../mesa-pvr/) and implements the CDM (Command DMA) compute visibility fix.
+
+**Status:** ✅ Complete and integrated into workspace  
+**Version:** Mesa 25.3.0-rc1 with custom CDM compute visibility fix  
+**Location:** `/home/henry/xiaomi-redmi-9a-linux/mesa-pvr/`
+
+### Purpose
+
+The Mesa PVR driver was created to address compute visibility issues in the PowerVR GE8320 GPU when used with standard Vulkan loaders on Linux. The vendor HAL works correctly on Android but has compatibility issues with standard Linux Vulkan applications.
+
+### CDM Compute Visibility Fix
+
+**Problem:** After compute shader dispatch, host-side reads of storage buffers could return stale data due to GPU cache not being cleaned.
+
+**Solution:** Implemented cache bridge API that cleans GPU caches after compute jobs:
+
+1. **Cache Bridge API** (`pvr_srv_bridge.h/c`):
+   - `pvr_srv_buffer_cache_clean()` - Flush GPU writes to memory
+   - `pvr_srv_buffer_cache_invalidate()` - Discard stale cache
+   - `pvr_srv_buffer_cache_flush()` - Clean + invalidate
+
+2. **Buffer Tracking Infrastructure** (`pvr_buffer_track.h/c`):
+   - Tracks storage buffers bound to descriptor sets
+   - Monitors buffer lifecycle and usage
+
+3. **Queue Submit Integration** (`pvr_arch_queue.c`):
+   - Extracts buffer list from descriptor sets at queue submit time
+   - Passes buffer list to compute context
+
+4. **Cache Cleaning** (`pvr_arch_srv_job_compute.c`):
+   - Cleans GPU caches after compute job submission
+   - Ensures host-visible memory is up-to-date
+
+### Build Instructions
+
+The Mesa PVR driver is cross-compiled for aarch64/musl:
+
+```bash
+cd /home/henry/xiaomi-redmi-9a-linux/mesa-pvr
+
+# Configure build (using existing cross-compilation setup)
+# The build produces: libvulkan_powervr_mesa.so (~49MB with debug symbols)
+
+# Install to device
+scp libvulkan_powervr_mesa.so root@<device>:/opt/rd-mesa-pvr/install/lib/
+scp share/vulkan/icd.d/*.json root@<device>:/opt/rd-mesa-pvr/install/share/vulkan/icd.d/
+```
+
+### Testing Status
+
+#### On Xiaomi Redmi 9A (Hybris Architecture)
+
+**⚠️ Testing Limitation:** The Redmi 9A uses Hybris (Android HAL compatibility layer) which bypasses standard Vulkan ICD discovery mechanisms. This prevents direct testing of the Mesa PVR ICD on this device.
+
+**What Was Verified:**
+- ✅ ICD loads successfully via `dlopen()`
+- ✅ ICD interface functions work correctly (version 5)
+- ✅ `vkCreateInstance` succeeds
+- ✅ Build completes without errors
+- ✅ Code follows Mesa patterns and conventions
+
+**What Could Not Be Tested:**
+- ❌ Physical device enumeration (Hybris blocks standard ICD discovery)
+- ❌ Compute shader execution and cache cleaning
+- ❌ Full Vulkan application compatibility
+
+#### On Standard Linux Systems
+
+The driver is ready for testing on devices with standard Vulkan loaders:
+- Desktop Linux with PowerVR GPU
+- Standard ARM Linux systems
+- CI/CD testing environments
+
+### Relationship to Vendor HAL
+
+| Aspect | Vendor HAL (libhybris) | Mesa PVR Driver |
+|--------|------------------------|-----------------|
+| **Type** | Proprietary Android HAL | Open-source Mesa driver |
+| **Platform** | Android/Android-emulated | Standard Linux |
+| **Loader** | Android Vulkan loader | Standard Vulkan loader |
+| **Discovery** | Hybris wrapper | ICD manifest |
+| **Status** | ✅ Production (validated) | ✅ Complete (pending testing) |
+| **Use Case** | Current production | Future alternative |
+
+### Current Deployment
+
+The **vendor HAL remains the production driver** on the Redmi 9A:
+- Validated and working with Hybris
+- Full GLX and Vulkan support confirmed
+- Performance benchmarks complete (395 FPS, 64% GPU utilization)
+
+The **Mesa PVR driver is available** as:
+- Source code in the workspace
+- Reference implementation
+- Future alternative for standard Linux systems
+
+### Repository Information
+
+```bash
+cd /home/henry/xiaomi-redmi-9a-linux/mesa-pvr
+git log --oneline -1
+# c559795 Mesa PVR: Add CDM compute visibility fix for Redmi 9A
+
+git status
+# On branch master, nothing to commit, working tree clean
+```
+
+### Future Work
+
+1. **Testing on Standard Linux:** Validate on devices without Hybris
+2. **Performance Benchmarking:** Compare with vendor HAL
+3. **Upstream Contribution:** Submit fix to mainline Mesa (if accepted)
+4. **Documentation:** Add usage guide for standard Linux systems
+
+### References
+
+- **Mesa Source:** https://gitlab.freedesktop.org/mesa/mesa
+- **PowerVR Documentation:** Imagination Technologies PVR Rogue Series
+- **Vulkan Specification:** https://www.khronos.org/vulkan/
+- **Workspace Location:** [`mesa-pvr/`](../../mesa-pvr/)
