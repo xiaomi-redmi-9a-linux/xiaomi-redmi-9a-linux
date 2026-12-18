@@ -117,7 +117,9 @@ forbid /etc/runlevels/default/mtk-gpu-dvfs
 require /etc/blossom/gpu.conf
 require_content /etc/blossom/gpu.conf HWC_ENABLE_DRI2=1
 require_content /etc/blossom/gpu.conf HWC_DRI2_DRIVER=hybris
-require_content /etc/blossom/gpu.conf HWC_ENABLE_DRI3=0
+require_content /etc/blossom/gpu.conf HWC_ENABLE_DRI3=1
+require /usr/lib/libvulkan.so.1.2.183
+require /usr/lib/libhybris/vulkanplatform_wayland.so
 require_content /etc/blossom/gpu.conf HWC_FORCE_MODE=720x1600
 require_content /etc/blossom/gpu.conf HWC_FORCE_CONTINUOUS=1
 require_content /etc/blossom/gpu.conf HWC_SKIP_PRESENT_FENCE_WAIT=0
