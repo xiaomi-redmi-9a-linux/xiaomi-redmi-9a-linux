@@ -268,7 +268,9 @@ changed as part of this freeze.
    and YouTube DASH), with mpv as the fallback for other codecs. See
    [HARDWARE_VIDEO_DECODE.md](HARDWARE_VIDEO_DECODE.md). (An earlier revision of
    this checkpoint said `droidvdec` was not installed.) Sxmo YouTube playback
-   stays on XVideo/plain X11. See `docs/GPU_PLAYBACK.md`.
+   stays on XVideo/plain X11. See `docs/GPU_PLAYBACK.md`. The working media
+   stack is reproducible from `scripts/build-alpine-rootfs.sh` as of
+   2026-12-20 (native OMX backend + validated hybris subset).
 
 ## Freeze instruction
 

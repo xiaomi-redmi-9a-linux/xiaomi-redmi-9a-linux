@@ -59,6 +59,12 @@ printf 'Verifying GPU artifacts in %s...\n' "$IMAGE"
 require /usr/lib/libEGL.so.1
 require /usr/lib/libGLESv2.so.2
 require /usr/lib/libhybris-common.so.1.0.0
+require /usr/lib/libhybris/linker/q.so
+require /usr/lib/libui.so.1.0.0
+forbid /usr/lib/libui_compat_layer.so
+forbid /system/lib64/libui_compat_layer.so
+require /usr/lib/libdroidmedia.so
+require /usr/local/lib/libdroidmedia.so
 require /usr/lib/libhybris/eglplatform_fbdev.so
 require /usr/lib/libhybris/eglplatform_hwcomposer.so
 require /usr/local/bin/gpu_fps_benchmark
@@ -117,9 +123,7 @@ forbid /etc/runlevels/default/mtk-gpu-dvfs
 require /etc/blossom/gpu.conf
 require_content /etc/blossom/gpu.conf HWC_ENABLE_DRI2=1
 require_content /etc/blossom/gpu.conf HWC_DRI2_DRIVER=hybris
-require_content /etc/blossom/gpu.conf HWC_ENABLE_DRI3=1
-require /usr/lib/libvulkan.so.1.2.183
-require /usr/lib/libhybris/vulkanplatform_wayland.so
+require_content /etc/blossom/gpu.conf HWC_ENABLE_DRI3=0
 require_content /etc/blossom/gpu.conf HWC_FORCE_MODE=720x1600
 require_content /etc/blossom/gpu.conf HWC_FORCE_CONTINUOUS=1
 require_content /etc/blossom/gpu.conf HWC_SKIP_PRESENT_FENCE_WAIT=0

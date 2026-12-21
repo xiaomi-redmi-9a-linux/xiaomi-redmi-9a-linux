@@ -198,13 +198,48 @@ gpu_stage_assets() {
 		gpu_log "  libhybris stage: $stage_dir"
 		mkdir -p "$root_dir/usr/lib"
 		cp -a "$stage_dir/usr/lib/." "$root_dir/usr/lib/"
-		# libhybris loads this via android_dlopen(), which searches the
-		# Android namespace rather than /usr/lib.
-		if [ -f "$root_dir/usr/lib/libui_compat_layer.so" ]; then
-			mkdir -p "$root_dir/system/lib64"
-			cp -a "$root_dir/usr/lib/libui_compat_layer.so" \
-				"$root_dir/system/lib64/libui_compat_layer.so"
+
+		# 2026-12-20 validated runtime subset.  The generic libhybris stage
+		# also carries an Android 16 libui rebuild plus a compat shim; on the
+		# Dec 1 backup base that combination hangs Xorg before dwm.  Its
+		# libEGL also lacks eglDestroySyncKHR.  Pin only the binaries that
+		# were validated in the working SD image.
+		validated_stage="${WORKING_HYBRIS_STAGE_DIR:-$workspace_dir/alpine-rootfs/working-hybris-stage}"
+		if [ -d "$validated_stage/usr/lib" ]; then
+			gpu_log "  validated hybris override: $validated_stage"
+			for rel in \
+				libui.so.1.0.0 libui.so libui.so.1 \
+				libEGL.so.1.0.0 libEGL.so libEGL.so.1 \
+				libhybris/linker/q.so \
+				libdroidmedia.so; do
+				src="$validated_stage/usr/lib/$rel"
+				dst="$root_dir/usr/lib/$rel"
+				[ -e "$src" ] || continue
+				mkdir -p "$(dirname "$dst")"
+				rm -f "$dst"
+				cp -a "$src" "$dst"
+			done
+		else
+			gpu_warn "No validated hybris override stage found: $validated_stage"
 		fi
+
+		# The native OMX backend replaces the old stagefright-based library.
+		# Both copies must match because /usr/local/lib wins in the
+		# gst-droid loader path.
+		for dest in "$root_dir/usr/lib/libdroidmedia.so" \
+			"$root_dir/usr/local/lib/libdroidmedia.so"; do
+			if [ -f "$validated_stage/usr/lib/libdroidmedia.so" ]; then
+				mkdir -p "$(dirname "$dest")"
+				cp -a "$validated_stage/usr/lib/libdroidmedia.so" "$dest"
+				chmod 755 "$dest"
+			fi
+		done
+
+		# Never install the Android 16 UI compat shim: on this base it breaks
+		# Xorg/hwcomposer startup before dwm.
+		rm -f "$root_dir/usr/lib/libui_compat_layer.so" \
+			"$root_dir/system/lib64/libui_compat_layer.so"
+
 		for src in "$stage_dir"/usr/local/bin/gpu_fps_benchmark; do
 			[ -f "$src" ] || continue
 			mkdir -p "$root_dir/usr/local/bin"

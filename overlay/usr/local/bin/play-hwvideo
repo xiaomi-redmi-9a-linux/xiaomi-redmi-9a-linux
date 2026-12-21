@@ -267,7 +267,9 @@ esac
 
 # A non-zero exit after a few seconds of playback is usually the window being
 # closed, not a startup failure, so only replay through mpv on an early error.
-if [ "$rc" -ne 0 ] && [ $(($(date +%s) - start)) -lt 5 ]; then
+# Also fall back on a very quick exit: the GPU player may fail (e.g. transient
+# stream 403 / startup error) and quit cleanly before play-hwvideo can detect it.
+if [ $(($(date +%s) - start)) -lt 5 ]; then
 	mpv_fallback "$@"
 fi
 exit "$rc"

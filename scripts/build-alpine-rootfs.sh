@@ -297,6 +297,13 @@ if [ -d "$FW_DIR" ]; then
     ln -sfT /lib/firmware "$BUILD_DIR/system/etc/firmware" 2>/dev/null || true
 fi
 
+# Stage the validated native HIDL OMX backend before the generic GPU assets,
+# so both libdroidmedia copies in the image are the working build.
+if [ "${BUILD_NATIVE_OMX:-1}" = "1" ] && [ -x "$SCRIPT_DIR/build-native-omx.sh" ]; then
+    echo "       Staging native OMX droidmedia backend..."
+    "$SCRIPT_DIR/build-native-omx.sh"
+fi
+
 # Stage PowerVR blobs, libhybris outputs, and gralloc symlinks.
 if [ "${STAGE_GPU_ASSETS:-1}" = "1" ]; then
     "$SCRIPT_DIR/stage-gpu-assets.sh" "$BUILD_DIR"

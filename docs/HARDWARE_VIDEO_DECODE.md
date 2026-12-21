@@ -3,7 +3,9 @@
 Status: **working and installed**.  `gst-droid`'s `droidvdec` element decodes
 H.264 with the vendor `OMX.MTK.VIDEO.DECODER.AVC` component and the decoded
 frames are rendered on the X11/XVideo output as the normal Sxmo user.  Verified
-across a reboot: boot → services → Xorg → decode → on-screen video.
+across a reboot: boot → services → Xorg → decode → on-screen video.  The exact
+combination is now staged by the workspace image builder (validated
+2026-12-20).
 
 This document replaces the older notes that said the element was not installed
 and that a `droidmedia` pipeline failed with `eglDestroySyncKHR`.  The GPU/HWC
@@ -71,6 +73,28 @@ install -m 755 overlay/usr/local/bin/droid-media-run /usr/local/bin/
 rc-update add hwservicemanager default
 rc-update add android-omx default
 ```
+
+### Image build integration (validated 2026-12-20)
+
+A fresh `scripts/build-alpine-rootfs.sh` image now reproduces this stack:
+
+* `scripts/build-native-omx.sh` stages the validated native backend into both
+  `alpine-rootfs/working-hybris-stage/usr/lib/libdroidmedia.so` and
+  `.../usr/local/lib/libdroidmedia.so`.  The committed artifact is reused by
+  default; `FORCE_NATIVE_OMX_REBUILD=1` rebuilds it from
+  `gst-droid/droidmedia/omx-native` with the ZyC `aarch64-alpine-linux-musl`
+  cross toolchain.
+* `scripts/gpu-common.sh` pins the validated hybris subset from
+  `alpine-rootfs/working-hybris-stage` after the generic stage copy:
+  * `libEGL.so.1.0.0` (`c6647a72e669`, exports `eglDestroySyncKHR`)
+  * `libhybris/linker/q.so` (`219aa880f14d`, CFI shadow fix)
+  * `libui.so.1.0.0` (`13db0f2f8691`, the known-good 15848-byte build)
+  * both `libdroidmedia.so` copies (`9f4a9110b234`, native HIDL OMX backend)
+* The generic `libhybris-vulkan-stage` `libui.so` (`0387673596e1`) and
+  `libui_compat_layer.so` (`9f1a4669f580`) are deliberately **not** installed:
+  that combination hangs Xorg at the hwcomposer/minisf point before `dwm`.
+* `scripts/verify-gpu-image.sh` now requires both `libdroidmedia.so` copies and
+  forbids either copy of `libui_compat_layer.so`.
 
 Both services run from the default runlevel and use about 11 MB RSS together.
 They can be taken out of the runlevel and started on demand instead, at the
