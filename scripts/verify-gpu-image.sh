@@ -92,8 +92,16 @@ require /usr/lib/hybris-gl/libGL.so.1
 
 # Vulkan bridge and ICD.  The Android system loader exports
 # vkGetInstanceProcAddr(); the vendor HAL is only the ICD implementation.
+# The confirmed DRI3/Vulkan stack uses the older hybris Vulkan bridge
+# system-wide and keeps the package loader isolated for mpv through the
+# /usr/local/bin/mpv wrapper.
 require /usr/lib/libvulkan.so.1
+require /usr/lib/libvulkan.so.1.2.183
 require /usr/lib/libhybris/vulkanplatform_null.so
+require /usr/lib/libhybris/vulkanplatform_wayland.so
+require /usr/local/bin/mpv
+require /usr/local/lib/vulkan-loader-1.4/libvulkan.so
+require /usr/local/lib/vulkan-loader-1.4/libvulkan.so.1
 require /usr/share/vulkan/icd.d/redmi9a-pvr.json
 require /usr/bin/vulkaninfo
 require /system/lib64/libvulkan.so
@@ -123,7 +131,7 @@ forbid /etc/runlevels/default/mtk-gpu-dvfs
 require /etc/blossom/gpu.conf
 require_content /etc/blossom/gpu.conf HWC_ENABLE_DRI2=1
 require_content /etc/blossom/gpu.conf HWC_DRI2_DRIVER=hybris
-require_content /etc/blossom/gpu.conf HWC_ENABLE_DRI3=0
+require_content /etc/blossom/gpu.conf HWC_ENABLE_DRI3=1
 require_content /etc/blossom/gpu.conf HWC_FORCE_MODE=720x1600
 require_content /etc/blossom/gpu.conf HWC_FORCE_CONTINUOUS=1
 require_content /etc/blossom/gpu.conf HWC_SKIP_PRESENT_FENCE_WAIT=0

@@ -96,6 +96,24 @@ A fresh `scripts/build-alpine-rootfs.sh` image now reproduces this stack:
 * `scripts/verify-gpu-image.sh` now requires both `libdroidmedia.so` copies and
   forbids either copy of `libui_compat_layer.so`.
 
+### Combined Vulkan/DRI3 state (restored 2026-12-21)
+
+The source tree now also includes the user-confirmed `747f87f` GPU Bringup
+Vulkan/DRI3 state on top of the native OMX stack:
+
+* `HWC_ENABLE_DRI3=1` in `overlay/etc/blossom/gpu.conf`.
+* System-wide `/usr/lib/libvulkan.so` and `.so.1` point to the older hybris
+  Vulkan bridge `libvulkan.so.1.2.183`.
+* `/usr/local/bin/mpv` prepends `/usr/local/lib/vulkan-loader-1.4`, whose
+  symlinks point to `/usr/lib/libvulkan.so.1.4.347`, so mpv alone uses the
+  package loader while the rest of the system keeps the older bridge.
+* `vulkanplatform_wayland.so -> vulkanplatform_null.so` is staged again.
+
+This is separate from the boot-tested `nativeomx.ext4` image described in
+`Rootfs/WORKING_BUILD_20261217.md`, which validated hardware video on the
+`DRI3=0` / `1.4.347` base. The combined source state is intended to reproduce
+the user-confirmed DRI3/Vulkan setup without dropping the native OMX decoder.
+
 Both services run from the default runlevel and use about 11 MB RSS together.
 They can be taken out of the runlevel and started on demand instead, at the
 cost of a couple of seconds before the first playback.

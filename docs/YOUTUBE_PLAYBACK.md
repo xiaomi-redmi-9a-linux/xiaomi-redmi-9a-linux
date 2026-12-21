@@ -111,6 +111,13 @@ Through XVideo, 1080p H.264 (60 s) and 1080p VP9 (20 s) both stayed at
 The Sxmo package files themselves were not modified. `LIBVULKAN`, the
 PowerVR/HWC GPU configuration, and the frozen GLX stack were left untouched.
 
+2026-12-21 combined-state note: the later user-confirmed `747f87f` GPU Bringup
+state restores `libvulkan.so*` to the older hybris bridge `1.2.183` system-wide
+and isolates `libvulkan.so.1.4.347` for mpv alone through
+`/usr/local/bin/mpv` + `/usr/local/lib/vulkan-loader-1.4`. This does not undo
+the reason for this fix: mpv still receives the package loader that provides
+the required symbols.
+
 ## Why XVideo/plain X11
 
 Tested on the live Xorg + dwm session with a short local H.264 clip:

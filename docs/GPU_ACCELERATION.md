@@ -126,6 +126,11 @@ export HWC_ENABLE_DRI3=0
 export HYBRIS_GRALLOC_VERSION=1
 ```
 
+The profile default above remains conservative. The 2026-12-21 combined source
+state overrides `HWC_ENABLE_DRI3` through root-owned `gpu.conf` to `1` for the
+user-confirmed DRI3/Vulkan GPU Bringup path; the Mesa DRI3/Zink route remains
+unsupported.
+
 Generated images still boot with the `fbdev` recovery driver. The live `:0`
 session uses `hwcomposer + glamor-hybris`; see [`RELEASE_CHECKPOINT.md`](RELEASE_CHECKPOINT.md)
 for the validated production configuration.

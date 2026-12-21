@@ -70,7 +70,9 @@ Do not re-enable:
 
 * `HYBRIS_GL_BRIDGE` — diagnostic only; bridge-enabled GLX does not pass the
   production gate.
-* DRI3/Zink — the DDK `1.13@5776728` lacks required Vulkan features.
+* DRI3/Zink via Mesa — the DDK `1.13@5776728` lacks required Vulkan features.
+  The separate `HWC_ENABLE_DRI3=1` HWC/Vulkan Bringup setting is restored in the
+  2026-12-21 combined source state below and is not the Mesa DRI3/Zink route.
 * The OpenRC `mtk-gpu-dvfs` polling service — use the Sxmo power hooks instead.
 
 ## Validation results
@@ -271,6 +273,14 @@ changed as part of this freeze.
    stays on XVideo/plain X11. See `docs/GPU_PLAYBACK.md`. The working media
    stack is reproducible from `scripts/build-alpine-rootfs.sh` as of
    2026-12-20 (native OMX backend + validated hybris subset).
+6. **Combined source state** (`d6eed7a` + follow-up, 2026-12-21): the native OMX
+   media stack is kept, and the user-confirmed `747f87f` Vulkan/DRI3 pieces are
+   restored on top: `HWC_ENABLE_DRI3=1`, system-wide
+   `libvulkan.so* -> libvulkan.so.1.2.183`, `vulkanplatform_wayland.so`, and an
+   `mpv` wrapper that isolates package loader `libvulkan.so.1.4.347` for mpv via
+   `/usr/local/lib/vulkan-loader-1.4`. The boot-tested `nativeomx.ext4` image
+   remains the DRI3=0 / 1.4.347 validation artifact; this combined state has not
+   yet been boot-tested as a generated image.
 
 ## Freeze instruction
 
