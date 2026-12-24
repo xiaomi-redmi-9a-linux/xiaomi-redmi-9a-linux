@@ -244,8 +244,12 @@ changed as part of this freeze.
    lockups and a no-op `sxmo_suspend.sh`; current screenoff is CPU-offlining plus
    framebuffer blanking, with about 75-80 mA standby in the recheck. See
    `docs/POWER_SAVING.md`.
-4. **Camera/media** — no subsystem doc exists. `PROJECT.md` assigns it to
-   `gst-droid/`; camera capture and codec paths still need on-device validation.
+4. **Camera/media** — resolved for camera capture & live preview:
+   `docs/camera.md` documents the MediaTek Camera3 HIDL bring-up
+   (`mtk-power-hal`, `android-graphics-allocator`, `mtk-camera-hal`,
+   `IMapper@2.1`), `camera-capture` CLI, and `camera-app` GUI (rear + front
+   live preview, switching, and PNG saving). `gst-droid` (`droidcamsrc`)
+   integration remains optional/unimplemented.
 5. **Wi-Fi power-saving policy** — resolved in the follow-up power audit: all
    writers now use `power_save on`. See `docs/POWER_SAVING.md` for the A/B
    latency, packet-loss, and CONSYS log results.

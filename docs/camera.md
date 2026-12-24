@@ -46,9 +46,14 @@ droid-media-run camera-capture -c 1 -o /tmp/front.ppm
 
 ## Camera GUI App (`camera-app`)
 
-`src/camera-app.cpp` (installed as `/usr/local/bin/camera-app-bin`, wrapped by `/usr/local/bin/camera-app`, and registered in `/usr/share/applications/camera.desktop` as **Camera** in the Sxmo app menu) provides an Android-style viewfinder UI using X11 `MIT-SHM` + Cairo + `libpng`:
+`src/camera-app.cpp` (installed as `/usr/local/bin/camera-app-bin`, wrapped by `/usr/local/bin/camera-app`, and registered in `/usr/share/applications/camera.desktop` and `/usr/share/sxmo/default_hooks/sxmo_hook_apps.sh` as **Camera** in the Sxmo app menu) provides an Android-style viewfinder UI using X11 `MIT-SHM` + Cairo + `libpng`:
 
-* Live portrait-rotated preview (`90°` CW for Rear, `270°` CW + horizontal mirror for Front)
-* Circular **Shutter** button (or `Space`/`Enter`) saves `~/Pictures/IMG_YYYYMMDD_HHMMSS.png` with a flash & toast notification and updates the bottom-left thumbnail
-* **Flip** button (or `c`) switches between Rear (`0`) and Front (`1`) cameras
-* Top-right **Close** button (or `q`/`Esc`) exits cleanly
+* **Live Preview:** Portrait-rotated color viewfinder (`90°` CW for Rear, `270°` CW + horizontal mirror for Front) using `-O3` `2×2` `NV21 → BGRA` conversion (with 64-row vertical `UV` plane alignment `(height + 63) & ~63`) and `CAIRO_FILTER_FAST` scaling.
+* **Frame & Buffer Sync:** Registers `@3.4::ICameraDeviceCallback` so `V3_4::BnHwCameraDeviceCallback::processCaptureResult_3_4` fires cleanly, reads `CaptureResult3_4::outputBuffers` at offset `0x20` (before `inputBuffer`) to wake the capture loop via `std::condition_variable`, and passes `mHandle = nullptr` after each buffer's first submission for HIDL `BufferCache` reuse.
+* **Take Picture & Viewer:** Circular **Shutter** button (or `Space`/`Enter`) saves `~/Pictures/IMG_YYYYMMDD_HHMMSS.png` with a flash & green toast notification and updates the bottom-left thumbnail. Tapping the thumbnail opens an in-app full-screen photo viewer (tap anywhere or press `Esc`/`Space`/`q` to return).
+* **Switch Camera & Exit:** **Flip** button (or `c`) switches between Rear (`0`) and Front (`1`) cameras with a `100ms` close settle; top-right **Close** button (or `q`/`Esc`) exits cleanly. `ConfigureNotify` resizes the `XShm` surface safely for `dwm` window dimensions.
+
+## Prod Rootfs Integration
+
+* `scripts/build-alpine-rootfs.sh` enables `mtk-power-hal`, `android-graphics-allocator`, and `mtk-camera-hal` in the `default` OpenRC runlevel.
+* `scripts/gpu-common.sh` sets `android.hardware.graphics.mapper` to `@2.1::IMapper/default` and ensures `android.hardware.graphics.allocator` `@2.0::IAllocator/default` is declared in `/vendor/etc/vintf/manifest.xml`.
