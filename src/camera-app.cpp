@@ -617,6 +617,14 @@ static std::string make_photo_path(std::string &short_name) {
     return dir + "/" + fname;
 }
 
+static void set_torch_led(bool on) {
+    FILE *fp = fopen("/sys/class/leds/torch-light0/brightness", "w");
+    if (fp) {
+        fprintf(fp, "%d\n", on ? 100 : 0);
+        fclose(fp);
+    }
+}
+
 /* ── Main UI + X11/MIT-SHM loop ─────────────────────────────────────────── */
 
 int main() {
@@ -670,6 +678,8 @@ int main() {
     uint32_t thumb_w = 0, thumb_h = 0;
     std::string last_photo_name;
     bool viewing_photo = false;
+    bool flash_on = false;
+    double zoom_factor = 1.0;
     int photo_count = 0;
     std::string toast_msg;
     int toast_frames = 0;
@@ -717,6 +727,18 @@ int main() {
                     if (ks == XK_Escape || ks == XK_q || ks == XK_Q) running = false;
                     else if (ks == XK_space || ks == XK_Return) do_capture = true;
                     else if (ks == XK_c || ks == XK_C) do_flip = true;
+                    else if (ks == XK_f || ks == XK_F) {
+                        if (cur_cam == 0) {
+                            flash_on = !flash_on;
+                            set_torch_led(flash_on);
+                            toast_msg = flash_on ? "Flash: On" : "Flash: Off";
+                            toast_frames = 25;
+                        }
+                    } else if (ks == XK_plus || ks == XK_equal) {
+                        zoom_factor = (zoom_factor < 1.5) ? 2.0 : 4.0;
+                    } else if (ks == XK_minus) {
+                        zoom_factor = (zoom_factor > 2.5) ? 2.0 : 1.0;
+                    }
                 }
             } else if (ev.type == ButtonPress && ev.xbutton.button == Button1) {
                 int bx = ev.xbutton.x, by = ev.xbutton.y;
@@ -732,6 +754,18 @@ int main() {
                     // Top-right close button
                     if (bx >= win_w - 110 && by <= 110) {
                         running = false;
+                    // Top bar Flash button (left of close button)
+                    } else if (cur_cam == 0 && bx >= win_w - 220 && bx < win_w - 110 && by <= 100) {
+                        flash_on = !flash_on;
+                        set_torch_led(flash_on);
+                        toast_msg = flash_on ? "Flash: On" : "Flash: Off";
+                        toast_frames = 25;
+                    // Zoom pills just above bottom bar
+                    } else if (by >= bar_y - 60 && by < bar_y) {
+                        int z_x0 = win_w / 2 - 120;
+                        if (bx >= z_x0 && bx < z_x0 + 80) zoom_factor = 1.0;
+                        else if (bx >= z_x0 + 80 && bx < z_x0 + 160) zoom_factor = 2.0;
+                        else if (bx >= z_x0 + 160 && bx < z_x0 + 240) zoom_factor = 4.0;
                     } else if (!thumb_bgra.empty() && std::hypot(bx - cx_thumb, by - cy) <= 55) {
                         viewing_photo = true;
                     } else if (std::hypot(bx - cx_shutter, by - cy) <= 72) {
@@ -783,7 +817,12 @@ int main() {
         }
 
         if (do_flip) {
+            if (flash_on) {
+                flash_on = false;
+                set_torch_led(false);
+            }
             cur_cam = 1 - cur_cam;
+            zoom_factor = 1.0;
             cam.open(cur_cam, 640, 480);
             toast_msg = (cur_cam == 0) ? "Rear Camera" : "Front Camera";
             toast_frames = 25;
@@ -793,14 +832,32 @@ int main() {
             const uint32_t fw = cam.height; // 480
             const uint32_t fh = cam.width;  // 640
 
+            // Apply centered digital zoom crop if zoom_factor > 1.0
+            std::vector<uint8_t> zoomed_bgra;
+            const uint8_t *disp_ptr = frame_bgra.data();
+            uint32_t disp_w = fw, disp_h = fh;
+            if (zoom_factor > 1.01) {
+                disp_w = (uint32_t)(fw / zoom_factor) & ~1u;
+                disp_h = (uint32_t)(fh / zoom_factor) & ~1u;
+                uint32_t ox = (fw - disp_w) / 2;
+                uint32_t oy = (fh - disp_h) / 2;
+                zoomed_bgra.resize((size_t)disp_w * disp_h * 4);
+                for (uint32_t y = 0; y < disp_h; y++) {
+                    memcpy(zoomed_bgra.data() + (size_t)y * disp_w * 4,
+                           frame_bgra.data() + ((size_t)(oy + y) * fw + ox) * 4,
+                           (size_t)disp_w * 4);
+                }
+                disp_ptr = zoomed_bgra.data();
+            }
+
             if (do_capture) {
                 std::string short_name;
                 std::string full_path = make_photo_path(short_name);
-                if (save_png_bgra(full_path.c_str(), frame_bgra.data(), fw, fh)) {
+                if (save_png_bgra(full_path.c_str(), disp_ptr, disp_w, disp_h)) {
                     photo_count++;
-                    thumb_bgra = frame_bgra;
-                    thumb_w = fw;
-                    thumb_h = fh;
+                    thumb_bgra.assign(disp_ptr, disp_ptr + (size_t)disp_w * disp_h * 4);
+                    thumb_w = disp_w;
+                    thumb_h = disp_h;
                     last_photo_name = short_name;
                     toast_msg = "Saved " + short_name;
                     toast_frames = 45;
@@ -816,14 +873,14 @@ int main() {
             int top_h = 84;
             int bar_h = 220;
             int avail_h = win_h - top_h - bar_h;
-            double scale = std::min((double)win_w / fw, (double)avail_h / fh);
-            int dst_w = (int)(fw * scale);
-            int dst_h = (int)(fh * scale);
+            double scale = std::min((double)win_w / disp_w, (double)avail_h / disp_h);
+            int dst_w = (int)(disp_w * scale);
+            int dst_h = (int)(disp_h * scale);
             int dst_x = (win_w - dst_w) / 2;
             int dst_y = top_h + (avail_h - dst_h) / 2;
 
             cairo_surface_t *fsurf = cairo_image_surface_create_for_data(
-                frame_bgra.data(), CAIRO_FORMAT_RGB24, (int)fw, (int)fh, (int)(fw * 4));
+                (unsigned char *)disp_ptr, CAIRO_FORMAT_RGB24, (int)disp_w, (int)disp_h, (int)(disp_w * 4));
             cairo_save(cr);
             cairo_translate(cr, dst_x, dst_y);
             cairo_scale(cr, scale, scale);
@@ -851,6 +908,17 @@ int main() {
             cairo_move_to(cr, 28, 52);
             cairo_show_text(cr, cur_cam == 0 ? "Rear Camera (13MP)" : "Front Camera (5MP)");
 
+            // Flash button (rear camera only, left of close button)
+            if (cur_cam == 0) {
+                cairo_set_source_rgba(cr, flash_on ? 0.95 : 0.25, flash_on ? 0.78 : 0.25, flash_on ? 0.15 : 0.28, 0.9);
+                cairo_arc(cr, win_w - 135, 42, 26, 0, 2 * M_PI);
+                cairo_fill(cr);
+                cairo_set_source_rgb(cr, flash_on ? 0.05 : 1.0, flash_on ? 0.05 : 1.0, flash_on ? 0.05 : 1.0);
+                cairo_set_font_size(cr, 16);
+                cairo_move_to(cr, win_w - 151, 48);
+                cairo_show_text(cr, flash_on ? "ON" : "FL");
+            }
+
             // Close button (top-right)
             cairo_set_source_rgba(cr, 0.25, 0.25, 0.28, 0.85);
             cairo_arc(cr, win_w - 50, 42, 26, 0, 2 * M_PI);
@@ -860,6 +928,24 @@ int main() {
             cairo_move_to(cr, win_w - 60, 32); cairo_line_to(cr, win_w - 40, 52);
             cairo_move_to(cr, win_w - 40, 32); cairo_line_to(cr, win_w - 60, 52);
             cairo_stroke(cr);
+
+            // Zoom pills (1x / 2x / 4x) just above bottom bar
+            {
+                int z_x0 = win_w / 2 - 120;
+                int z_y = win_h - bar_h - 46;
+                const char *zlabels[3] = {"1x", "2x", "4x"};
+                const double zvals[3] = {1.0, 2.0, 4.0};
+                for (int zi = 0; zi < 3; zi++) {
+                    bool active = std::fabs(zoom_factor - zvals[zi]) < 0.1;
+                    cairo_set_source_rgba(cr, active ? 0.95 : 0.15, active ? 0.95 : 0.15, active ? 0.95 : 0.18, 0.85);
+                    cairo_arc(cr, z_x0 + zi * 80 + 40, z_y + 18, 22, 0, 2 * M_PI);
+                    cairo_fill(cr);
+                    cairo_set_source_rgb(cr, active ? 0.05 : 0.95, active ? 0.05 : 0.95, active ? 0.05 : 0.95);
+                    cairo_set_font_size(cr, 16);
+                    cairo_move_to(cr, z_x0 + zi * 80 + 30, z_y + 24);
+                    cairo_show_text(cr, zlabels[zi]);
+                }
+            }
 
             // Toast pill
             if (toast_frames > 0) {
@@ -891,11 +977,11 @@ int main() {
             cairo_save(cr);
             cairo_arc(cr, cx_thumb, cy, 44, 0, 2 * M_PI);
             cairo_clip(cr);
-            if (!thumb_bgra.empty()) {
+            if (!thumb_bgra.empty() && thumb_w > 0 && thumb_h > 0) {
                 cairo_surface_t *tsurf = cairo_image_surface_create_for_data(
-                    thumb_bgra.data(), CAIRO_FORMAT_RGB24, (int)fw, (int)fh, (int)(fw * 4));
-                double ts = 88.0 / std::min(fw, fh);
-                cairo_translate(cr, cx_thumb - (fw * ts) / 2.0, cy - (fh * ts) / 2.0);
+                    thumb_bgra.data(), CAIRO_FORMAT_RGB24, (int)thumb_w, (int)thumb_h, (int)(thumb_w * 4));
+                double ts = 88.0 / std::min(thumb_w, thumb_h);
+                cairo_translate(cr, cx_thumb - (thumb_w * ts) / 2.0, cy - (thumb_h * ts) / 2.0);
                 cairo_scale(cr, ts, ts);
                 cairo_set_source_surface(cr, tsurf, 0, 0);
                 cairo_paint(cr);
@@ -942,6 +1028,7 @@ int main() {
         }
     }
 
+    set_torch_led(false);
     cam.close();
     cairo_destroy(cr);
     cairo_surface_destroy(csurf);
