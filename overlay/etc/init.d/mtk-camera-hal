@@ -1,0 +1,12 @@
+#!/sbin/openrc-run
+
+name="mtk-camera-hal"
+description="MediaTek Camera HAL Provider (android.hardware.camera.provider@2.4)"
+
+command="/vendor/bin/hw/camerahalserver"
+command_background="yes"
+pidfile="/run/mtk-camera-hal.pid"
+
+depend() {
+	need hwservicemanager mtk-power-hal android-graphics-allocator
+}

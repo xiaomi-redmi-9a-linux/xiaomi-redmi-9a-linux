@@ -1,0 +1,12 @@
+#!/sbin/openrc-run
+
+name="android-graphics-allocator"
+description="Android Graphics Allocator HAL (android.hardware.graphics.allocator@2.0)"
+
+command="/vendor/bin/hw/android.hardware.graphics.allocator@2.0-service"
+command_background="yes"
+pidfile="/run/android-graphics-allocator.pid"
+
+depend() {
+	need hwservicemanager
+}
