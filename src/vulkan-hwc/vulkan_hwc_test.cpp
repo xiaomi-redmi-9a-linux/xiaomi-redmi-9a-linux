@@ -8,6 +8,7 @@
 #include <vulkan/vulkan_android.h>
 
 #include <dlfcn.h>
+#include <unistd.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -499,5 +500,6 @@ int main(int argc, char **argv)
 		destroy_surface(instance, surface, nullptr);
 	vkDestroyInstance(instance, nullptr);
 	rd_hwc_window_destroy(window);
-	return 0;
+	fflush(stderr);
+	_exit(0);
 }

@@ -50,6 +50,8 @@ struct rd_ctx {
 	HWC2_PFN_SET_LAYER_DISPLAY_FRAME setLayerDisplayFrame;
 	HWC2_PFN_SET_LAYER_VISIBLE_REGION setLayerVisibleRegion;
 	HWC2_PFN_SET_LAYER_BUFFER setLayerBuffer;
+	HWC2_PFN_VALIDATE_DISPLAY validateDisplay;
+	HWC2_PFN_ACCEPT_DISPLAY_CHANGES acceptDisplayChanges;
 	HWC2_PFN_PRESENT_DISPLAY presentDisplay;
 	HWC2_PFN_GET_RELEASE_FENCES getReleaseFences;
 };
@@ -99,7 +101,7 @@ static void present_callback(void *user_data, struct ANativeWindow *window,
 	 * validateDisplay() runs on a virtual display.  The frame is already
 	 * rendered, so present the single layer directly. */
 	err = ctx->presentDisplay(ctx->device, ctx->display, &present_fence);
-	if (err != HWC2_ERROR_NONE)
+	if (err != HWC2_ERROR_NONE && err != HWC2_ERROR_NOT_VALIDATED)
 		fprintf(stderr, "rd-hwc: presentDisplay err=%d\n", err);
 
 	if (ctx->getReleaseFences != NULL) {
@@ -161,6 +163,8 @@ static int rd_hwc_init(struct rd_ctx *ctx, int width, int height)
 	RD_LOAD_PFN(setLayerVisibleRegion,
 		    HWC2_FUNCTION_SET_LAYER_VISIBLE_REGION);
 	RD_LOAD_PFN(setLayerBuffer, HWC2_FUNCTION_SET_LAYER_BUFFER);
+	RD_LOAD_PFN(validateDisplay, HWC2_FUNCTION_VALIDATE_DISPLAY);
+	RD_LOAD_PFN(acceptDisplayChanges, HWC2_FUNCTION_ACCEPT_DISPLAY_CHANGES);
 	RD_LOAD_PFN(presentDisplay, HWC2_FUNCTION_PRESENT_DISPLAY);
 	RD_LOAD_PFN(getReleaseFences, HWC2_FUNCTION_GET_RELEASE_FENCES);
 
@@ -306,8 +310,10 @@ struct ANativeWindow *rd_hwc_window_create(int width, int height)
 
 void rd_hwc_window_destroy(struct ANativeWindow *window)
 {
-	if (window != NULL && window == g_window)
-		HWCNativeWindowDestroy(window);
+	/* vkDestroySurfaceKHR already decrements the ANativeWindow refcount
+	 * to 0 and frees the HWCNativeWindow; calling HWCNativeWindowDestroy()
+	 * afterwards would double-free it. */
+	(void) window;
 	g_window = NULL;
 	rd_hwc_cleanup(&g_ctx);
 }
