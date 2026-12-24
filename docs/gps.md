@@ -99,6 +99,7 @@ Staged from `Redmi9A-Stock-Android-10/vendor/`:
 - **`android-gnss-hal`** ([overlay/etc/init.d/android-gnss-hal](../overlay/etc/init.d/android-gnss-hal)): runs `/vendor/bin/hw/android.hardware.gnss@2.0-service-mediatek` (`need hwservicemanager mtk-mnld`). Registers `android.hardware.gnss@1.0`, `@1.1`, and `@2.0::IGnss/default` and communicates with `mnld` over abstract UNIX sockets `@mtk_mnl2hal` and `@mtk_hal2mnl`.
 - **`gnss-bridge`** ([overlay/etc/init.d/gnss-bridge](../overlay/etc/init.d/gnss-bridge)): runs `/usr/local/bin/gnss-bridge --pty /dev/ttyGNSS --quiet` and waits for `/dev/ttyGNSS` creation (`need android-gnss-hal`).
 - **`gpsd`** ([overlay/etc/conf.d/gpsd](../overlay/etc/conf.d/gpsd)): Alpine `gpsd` configured with `DEVICES="/dev/ttyGNSS"` and `rc_need="gnss-bridge"`. Clients (`cgps`, `gpspipe`, GeoClue, map apps) connect to `gpsd` normally.
+- **Sxmo Config Toggle:** [gps-toggle.sh](../overlay/usr/local/bin/gps-toggle.sh) + [54-gps.conf](../overlay/etc/doas.d/54-gps.conf) + [sxmo_hook_contextmenu.sh](../overlay/usr/share/sxmo/default_hooks/sxmo_hook_contextmenu.sh) adds a **GPS** on/off toggle in Sxmo's Config menu.
 
 ### 5.4 64-bit `musl` Client & NMEA PTY Bridge (`gnss-bridge` / `gps-test`)
 - **Source:** [src/gps/gnss-bridge.cpp](../src/gps/gnss-bridge.cpp) -> `/usr/local/bin/gnss-bridge` (symlinked as `/usr/local/bin/gps-test`).
