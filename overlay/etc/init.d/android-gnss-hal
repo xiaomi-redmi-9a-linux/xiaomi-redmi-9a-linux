@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+
+name="android-gnss-hal"
+description="MediaTek GNSS HIDL Service (android.hardware.gnss@2.0)"
+
+command="/vendor/bin/hw/android.hardware.gnss@2.0-service-mediatek"
+command_background="yes"
+pidfile="/run/android-gnss-hal.pid"
+export LD_LIBRARY_PATH="/system/lib:/system/lib/vndk-29:/vendor/lib"
+export LD_PRELOAD="/vendor/lib/libgnss_prop_shim.so"
+
+depend() {
+	need hwservicemanager mtk-mnld
+}

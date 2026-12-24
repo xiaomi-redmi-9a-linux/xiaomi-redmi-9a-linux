@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+
+name="mtk-mnld"
+description="MediaTek GNSS Daemon (mnld)"
+
+command="/vendor/bin/mnld"
+command_background="yes"
+pidfile="/run/mtk-mnld.pid"
+export LD_LIBRARY_PATH="/system/lib:/system/lib/vndk-29:/vendor/lib"
+export LD_PRELOAD="/vendor/lib/libgnss_prop_shim.so"
+
+depend() {
+	need mtk-wmt-loader
+}

@@ -71,10 +71,36 @@ On the MediaTek MT6631 combo platform:
 
 ---
 
-## 5. Potential Future Paths
+## 5. Working Userspace GNSS Stack (`mnld` + HIDL + `gnss-bridge`)
 
-| Approach | Feasibility | Description |
-|:---|:---|:---|
-| **Stock `mnld` in Bionic Chroot / Container** | Feasible | Extract `/vendor/bin/mnld` and Android libraries (`libcutils.so`, `liblog.so`) from stock MIUI for `dandelion`. Run `mnld` in a minimal Android Bionic chroot on Alpine to generate standard NMEA for `gpsd`. |
-| **Network Geolocation (GeoClue)** | Ready | GeoClue can provide approximate location using Wi-Fi BSSID mapping (via Mozilla Location Services or BeaconDB) and Cell Tower IDs via ModemManager. |
-| **External USB / Bluetooth GNSS** | Plug-and-Play | Standalone USB GPS dongles or Bluetooth GPS receivers stream standard NMEA directly into `gpsd` without proprietary daemons. |
+GNSS is operational on Alpine Linux using the 32-bit Stock Android 10 (`dandelion_in`) `mnld` and MediaTek GNSS HIDL service (`android.hardware.gnss@2.0-service-mediatek`), bridged to 64-bit `musl` userspace via `libhybris`.
+
+### 5.1 Required Vendor Blobs (32-bit Bionic)
+Staged from `Redmi9A-Stock-Android-10/vendor/`:
+- `/vendor/bin/mnld`
+- `/vendor/bin/hw/android.hardware.gnss@2.0-service-mediatek`
+- `/vendor/lib/hw/android.hardware.gnss@2.0-impl-mediatek.so`
+- `/vendor/lib/hw/gps.default.so`
+- `/vendor/lib/libmnl.so`, `/vendor/lib/libgeofence.so`, `/vendor/lib/libDR.so`
+- `/vendor/firmware/MNL.bin` (also `/data/vendor/gps/MNL.bin`)
+
+### 5.2 Property & Log Shim (`libgnss_prop_shim.so`)
+- **Source:** [src/gnss-prop-shim.c](../src/gnss-prop-shim.c) -> `/vendor/lib/libgnss_prop_shim.so`
+- **Why needed:** `mnld` loops indefinitely if Android system properties are absent. Preloading `libgnss_prop_shim.so` supplies:
+  - `persist.vendor.connsys.chipid` = `"0x6765"` (critical: MT6765 integrated connsys ID; `"0x6631"` fails DSP boot)
+  - `vendor.connsys.driver.ready` = `"yes"`
+  - `vendor.service.nvram_init` = `"Ready"`
+  - `persist.vendor.radio.mnl.prop` = `"00110011"`
+- Set `GNSS_PROP_SHIM_DEBUG=1` to mirror `__android_log_*` and `property_get` calls to `stderr`.
+- **Library order:** `LD_LIBRARY_PATH=/system/lib:/system/lib/vndk-29:/vendor/lib` (`/system/lib` must precede `/vendor/lib` so `/system/lib/libc++.so` is used).
+
+### 5.3 OpenRC Services
+- **`mtk-mnld`** ([overlay/etc/init.d/mtk-mnld](../overlay/etc/init.d/mtk-mnld)): runs `/vendor/bin/mnld` with `libgnss_prop_shim.so` (`need mtk-wmt-loader`).
+- **`android-gnss-hal`** ([overlay/etc/init.d/android-gnss-hal](../overlay/etc/init.d/android-gnss-hal)): runs `/vendor/bin/hw/android.hardware.gnss@2.0-service-mediatek` (`need hwservicemanager mtk-mnld`). Registers `android.hardware.gnss@1.0`, `@1.1`, and `@2.0::IGnss/default` and communicates with `mnld` over abstract UNIX sockets `@mtk_mnl2hal` and `@mtk_hal2mnl`.
+
+### 5.4 64-bit `musl` Client & NMEA PTY Bridge (`gnss-bridge` / `gps-test`)
+- **Source:** [src/gnss-bridge.cpp](../src/gnss-bridge.cpp) -> `/usr/local/bin/gnss-bridge` (symlinked as `/usr/local/bin/gps-test`).
+- **Usage:**
+  - `gps-test --seconds 10` — Connects to `IGnss/default` via `libhybris`, starts GNSS tracking, and prints live `[STATUS]`, `[CAPS]`, `[SV]`, `[FIX]`, and 1 Hz NMEA sentences (`$GNGGA`, `$GPGSA`, `$GLGSA`, `$BDGSA`, `$GAGSA`, `$GPGSV`, `$GNRMC`, `$GNVTG`).
+  - `gnss-bridge --pty /dev/ttyGNSS --quiet` — Streams standard NMEA-0183 sentences to a PTY symlink (`/dev/ttyGNSS`) for `gpsd`, `geoclue`, or navigation apps.
+- **DPMS note:** Ensure the display is unblanked (`DISPLAY=:0 xset dpms force on`) while GNSS is active, as `wmt_dev.c` puts SDIO into deep sleep on framebuffer blanking.
