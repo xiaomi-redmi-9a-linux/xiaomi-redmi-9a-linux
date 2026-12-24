@@ -105,5 +105,5 @@ Xft.hinting: true
 Xft.hintstyle: hintslight
 
 dwm.barheight: 64
-dwm.sidepad: 20
-dwm.bottompad: 24
+dwm.sidepad: 0
+dwm.bottompad: 0
