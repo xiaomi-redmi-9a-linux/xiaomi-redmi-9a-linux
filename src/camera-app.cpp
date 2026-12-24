@@ -174,6 +174,30 @@ static void *g_castSess35 = nullptr;
 static void *g_processReq = nullptr;
 static void *g_sessClose = nullptr;
 
+// libcamera_metadata.so helpers for AF mode & tap-to-focus trigger
+struct camera_metadata_entry_t {
+    size_t index;
+    uint32_t tag;
+    uint8_t type;
+    size_t count;
+    union {
+        uint8_t *u8;
+        int32_t *i32;
+        float *f;
+        int64_t *i64;
+        double *d;
+        void *r;
+    } data;
+};
+static int (*g_find_meta)(void *, uint32_t, camera_metadata_entry_t *) = nullptr;
+static int (*g_update_meta)(void *, size_t, const void *, size_t, camera_metadata_entry_t *) = nullptr;
+static int (*g_add_meta)(void *, uint32_t, const void *, size_t) = nullptr;
+static void *(*g_alloc_meta)(size_t, size_t) = nullptr;
+static int (*g_append_meta)(void *, const void *) = nullptr;
+static size_t (*g_get_meta_size)(const void *) = nullptr;
+static size_t (*g_get_meta_entry_count)(const void *) = nullptr;
+static size_t (*g_get_meta_data_count)(const void *) = nullptr;
+
 static std::atomic<int> g_got_notify{0};
 static std::atomic<int> g_got_result{0};
 static std::atomic<uint32_t> g_completed_frame{0};
@@ -251,6 +275,28 @@ static uint32_t g_cfg_status = 999;
 static int32_t g_hal_fmt = 0x23;
 static uint64_t g_hal_usage = 0x20033;
 
+static void set_meta_u8(uint32_t tag, uint8_t val) {
+    if (!g_settings_buf || !g_find_meta || !g_update_meta) return;
+    camera_metadata_entry_t e{};
+    if (g_find_meta(g_settings_buf, tag, &e) == 0) {
+        g_update_meta(g_settings_buf, e.index, &val, 1, nullptr);
+    } else if (g_alloc_meta && g_append_meta && g_add_meta && g_get_meta_size) {
+        size_t ec = g_get_meta_entry_count(g_settings_buf) + 8;
+        size_t dc = g_get_meta_data_count(g_settings_buf) + 128;
+        void *nb = g_alloc_meta(ec, dc);
+        if (nb) {
+            g_append_meta(nb, g_settings_buf);
+            g_add_meta(nb, tag, &val, 1);
+            size_t nsz = g_get_meta_size(nb);
+            delete[] g_settings_buf;
+            g_settings_buf = new uint8_t[nsz];
+            memcpy(g_settings_buf, nb, nsz);
+            g_settings_len = (uint32_t)nsz;
+            free(nb);
+        }
+    }
+}
+
 static void inc_strong_obj(void *obj) {
     if (!obj || !g_incStrong) return;
     void **vptr = *(void ***)obj;
@@ -301,6 +347,17 @@ static bool init_hidl_globals() {
     android_dlopen("/system/lib64/libc++.so", RTLD_NOW);
     void *utils_mod = android_dlopen("/system/lib64/libutils.so", RTLD_NOW);
     android_dlopen("/system/lib64/libcutils.so", RTLD_NOW);
+    void *meta_mod = android_dlopen("/system/lib64/libcamera_metadata.so", RTLD_NOW);
+    if (meta_mod) {
+        g_find_meta = (int (*)(void *, uint32_t, camera_metadata_entry_t *))android_dlsym(meta_mod, "find_camera_metadata_entry");
+        g_update_meta = (int (*)(void *, size_t, const void *, size_t, camera_metadata_entry_t *))android_dlsym(meta_mod, "update_camera_metadata_entry");
+        g_add_meta = (int (*)(void *, uint32_t, const void *, size_t))android_dlsym(meta_mod, "add_camera_metadata_entry");
+        g_alloc_meta = (void *(*)(size_t, size_t))android_dlsym(meta_mod, "allocate_camera_metadata");
+        g_append_meta = (int (*)(void *, const void *))android_dlsym(meta_mod, "append_camera_metadata");
+        g_get_meta_size = (size_t (*)(const void *))android_dlsym(meta_mod, "get_camera_metadata_size");
+        g_get_meta_entry_count = (size_t (*)(const void *))android_dlsym(meta_mod, "get_camera_metadata_entry_count");
+        g_get_meta_data_count = (size_t (*)(const void *))android_dlsym(meta_mod, "get_camera_metadata_data_count");
+    }
     void *hidl_mod = android_dlopen("/system/lib64/libhidlbase.so", RTLD_NOW);
     void *prov_mod = android_dlopen("/vendor/lib64/android.hardware.camera.provider@2.4.so", RTLD_NOW);
     void *dev_mod = android_dlopen("/vendor/lib64/android.hardware.camera.device@3.2.so", RTLD_NOW);
@@ -494,6 +551,10 @@ struct CameraSession {
         }
         frame_num = 0;
         g_completed_frame.store(0);
+        if (cam_idx == 0) {
+            set_meta_u8(0x10007, 4); // ANDROID_CONTROL_AF_MODE = CONTINUOUS_PICTURE
+            set_meta_u8(0x10009, 0); // ANDROID_CONTROL_AF_TRIGGER = IDLE
+        }
         active = true;
         return true;
     }
@@ -764,6 +825,8 @@ int main() {
     bool viewing_photo = false;
     bool flash_on = false;
     double zoom_factor = 1.0;
+    int focus_x = 0, focus_y = 0, focus_frames = 0;
+    int af_trigger_pending = 0;
     int photo_count = 0;
     std::string toast_msg;
     int toast_frames = 0;
@@ -856,6 +919,11 @@ int main() {
                         do_capture = true;
                     } else if (std::hypot(bx - cx_flip, by - cy) <= 60) {
                         do_flip = true;
+                    } else if (cur_cam == 0 && by > 84 && by < bar_y - 60 && !pinch.pinching) {
+                        focus_x = bx;
+                        focus_y = by;
+                        focus_frames = 35;
+                        af_trigger_pending = 1;
                     }
                 }
             }
@@ -917,6 +985,15 @@ int main() {
             cam.open(cur_cam, 640, 480);
             toast_msg = (cur_cam == 0) ? "Rear Camera" : "Front Camera";
             toast_frames = 25;
+        }
+
+        if (af_trigger_pending == 1) {
+            set_meta_u8(0x10007, 4); // CONTINUOUS_PICTURE
+            set_meta_u8(0x10009, 1); // AF_TRIGGER_START
+            af_trigger_pending = 2;
+        } else if (af_trigger_pending == 2) {
+            set_meta_u8(0x10009, 0); // AF_TRIGGER_IDLE
+            af_trigger_pending = 0;
         }
 
         if (cam.active && cam.capture_frame_bgra(frame_bgra)) {
@@ -986,6 +1063,16 @@ int main() {
                 cairo_rectangle(cr, dst_x, dst_y, dst_w, dst_h);
                 cairo_fill(cr);
                 flash_frames--;
+            }
+
+            if (focus_frames > 0) {
+                double r = 42.0 + (focus_frames > 28 ? (focus_frames - 28) * 2.0 : 0.0);
+                if (focus_frames > 18) cairo_set_source_rgba(cr, 1.0, 0.9, 0.2, 0.95);
+                else cairo_set_source_rgba(cr, 0.25, 0.95, 0.4, 0.95);
+                cairo_set_line_width(cr, 3.0);
+                cairo_arc(cr, focus_x, focus_y, r, 0, 2 * M_PI);
+                cairo_stroke(cr);
+                focus_frames--;
             }
 
             // Top bar
