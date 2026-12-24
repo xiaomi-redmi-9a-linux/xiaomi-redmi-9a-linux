@@ -110,9 +110,14 @@ struct CaptureRequest {
 
 struct CaptureResult3_4 {
     uint32_t frameNumber;
-    uint8_t pad0[0x64];
+    uint32_t pad0;
+    uint64_t fmqResultSize;
+    hidl_vec<uint8_t> result;
     hidl_vec<StreamBuffer> outputBuffers;
-    uint8_t pad1[0x18];
+    StreamBuffer inputBuffer;
+    uint32_t partialResult;
+    uint32_t pad1;
+    uint8_t physicalCameraMetadata[16];
 };
 
 struct ReturnBase {
@@ -500,7 +505,7 @@ struct CameraSession {
         StreamBuffer out_buf{};
         out_buf.streamId = 0;
         out_buf.bufferId = (uint64_t)(idx + 1);
-        out_buf.buffer.mHandle = handles[idx];
+        out_buf.buffer.mHandle = (frame_num <= (uint32_t)kBufCount) ? handles[idx] : nullptr;
         out_buf.buffer.mOwnsHandle = false;
 
         CaptureRequest req{};
