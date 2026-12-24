@@ -98,12 +98,12 @@ xcalc*ti.button3.label: sqrt
 xcalc*ti.button21.label: \434
 xcalc*ti.button35.label: \367
 
-Xft.dpi: 180
+Xft.dpi: 144
 Xft.antialias: true
 Xft.rgba: rgb
 Xft.hinting: true
 Xft.hintstyle: hintslight
 
-dwm.barheight: 68
-dwm.sidepad: 24
-dwm.bottompad: 28
+dwm.barheight: 64
+dwm.sidepad: 20
+dwm.bottompad: 24
