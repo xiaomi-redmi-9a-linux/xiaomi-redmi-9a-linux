@@ -259,6 +259,11 @@ fi
 echo "[7/9] Provisioning Alpine GPU/X11 packages..."
 gpu_provision_alpine_packages "$BUILD_DIR"
 
+if [ -x "$BUILD_DIR/sbin/openrc" ] && [ ! -e "$BUILD_DIR/bin/openrc" ]; then
+    mkdir -p "$BUILD_DIR/bin"
+    ln -sf /sbin/openrc "$BUILD_DIR/bin/openrc"
+fi
+
 if [ "${BUILD_GPU_BENCHMARK:-0}" = "1" ]; then
     echo "       Building gpu_fps_benchmark for the target..."
     "$SCRIPT_DIR/build-gpu-benchmark.sh"

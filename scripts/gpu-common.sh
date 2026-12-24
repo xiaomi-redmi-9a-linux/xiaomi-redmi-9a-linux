@@ -3,7 +3,7 @@
 # Source this file from a shell script, then call gpu_provision_alpine_packages()
 # or gpu_stage_assets() with the target rootfs directory as the first argument.
 
-GPU_ALPINE_PACKAGES="${GPU_ALPINE_PACKAGES:-xorg-server xf86-video-fbdev xf86-input-libinput mesa-egl mesa-gles mesa-gl mesa-dri-gallium mesa-gbm mesa-utils mesa-demos vulkan-loader vulkan-tools picom e2fsprogs-extra}"
+GPU_ALPINE_PACKAGES="${GPU_ALPINE_PACKAGES:-alpine-base openrc eudev dbus openssh wpa_supplicant xorg-server xf86-video-fbdev xf86-input-libinput mesa-egl mesa-gles mesa-gl mesa-dri-gallium mesa-gbm mesa-utils mesa-demos vulkan-loader vulkan-tools picom e2fsprogs-extra}"
 GPU_ALPINE_REPO_VERSION="${GPU_ALPINE_REPO_VERSION:-}"
 GPU_STAGE_DIR_NAME="${GPU_STAGE_DIR_NAME:-libhybris-stage}"
 
