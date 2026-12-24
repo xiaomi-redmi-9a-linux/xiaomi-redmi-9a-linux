@@ -3,6 +3,8 @@
 #include <X11/extensions/XShm.h>
 #include <X11/keysym.h>
 #include <cairo/cairo.h>
+#include <fcntl.h>
+#include <linux/input.h>
 #include <png.h>
 #include <sys/ipc.h>
 #include <sys/shm.h>
@@ -625,6 +627,85 @@ static void set_torch_led(bool on) {
     }
 }
 
+struct TouchPinch {
+    int fd = -1;
+    int cur_slot = 0;
+    struct Slot {
+        int id = -1;
+        int x = 0, y = 0;
+    } slots[10];
+    bool pinching = false;
+    double start_dist = 0.0;
+    double start_zoom = 1.0;
+
+    void open_ts() {
+        for (int i = 0; i < 6; i++) {
+            char p[32];
+            snprintf(p, sizeof(p), "/dev/input/event%d", i);
+            int f = ::open(p, O_RDONLY | O_NONBLOCK);
+            if (f < 0) continue;
+            char name[128] = {};
+            ioctl(f, EVIOCGNAME(sizeof(name)), name);
+            if (strstr(name, "Touch") || strstr(name, "touch") || strstr(name, "NVT")) {
+                fd = f;
+                return;
+            }
+            ::close(f);
+        }
+    }
+
+    void close_ts() {
+        if (fd >= 0) {
+            ::close(fd);
+            fd = -1;
+        }
+    }
+
+    bool poll_zoom(double &zoom_factor, int max_y) {
+        if (fd < 0) return false;
+        bool changed = false;
+        struct input_event ev;
+        while (read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+            if (ev.type == EV_ABS) {
+                if (ev.code == ABS_MT_SLOT && ev.value >= 0 && ev.value < 10) {
+                    cur_slot = ev.value;
+                } else if (ev.code == ABS_MT_TRACKING_ID) {
+                    slots[cur_slot].id = ev.value;
+                } else if (ev.code == ABS_MT_POSITION_X) {
+                    slots[cur_slot].x = ev.value;
+                } else if (ev.code == ABS_MT_POSITION_Y) {
+                    slots[cur_slot].y = ev.value;
+                }
+            } else if (ev.type == EV_SYN && ev.code == SYN_REPORT) {
+                int a = -1, b = -1;
+                for (int i = 0; i < 10; i++) {
+                    if (slots[i].id >= 0) {
+                        if (a < 0) a = i;
+                        else { b = i; break; }
+                    }
+                }
+                if (a >= 0 && b >= 0 && slots[a].y < max_y && slots[b].y < max_y) {
+                    double d = std::hypot((double)(slots[b].x - slots[a].x), (double)(slots[b].y - slots[a].y));
+                    if (!pinching && d > 20.0) {
+                        pinching = true;
+                        start_dist = d;
+                        start_zoom = zoom_factor;
+                    } else if (pinching && start_dist > 20.0) {
+                        double nz = start_zoom * (d / start_dist);
+                        if (nz < 1.0) nz = 1.0;
+                        if (nz > 6.0) nz = 6.0;
+                        zoom_factor = nz;
+                        changed = true;
+                    }
+                } else {
+                    pinching = false;
+                }
+            }
+        }
+        return changed;
+    }
+};
+
 /* ── Main UI + X11/MIT-SHM loop ─────────────────────────────────────────── */
 
 int main() {
@@ -672,6 +753,9 @@ int main() {
     CameraSession cam;
     int cur_cam = 0;
     cam.open(cur_cam, 640, 480);
+
+    TouchPinch pinch;
+    pinch.open_ts();
 
     std::vector<uint8_t> frame_bgra;
     std::vector<uint8_t> thumb_bgra;
@@ -778,6 +862,13 @@ int main() {
         }
 
         if (!running) break;
+
+        if (!viewing_photo && pinch.poll_zoom(zoom_factor, win_h - 220)) {
+            char zbuf[32];
+            snprintf(zbuf, sizeof(zbuf), "Zoom: %.1fx", zoom_factor);
+            toast_msg = zbuf;
+            toast_frames = 20;
+        }
 
         if (viewing_photo && !thumb_bgra.empty()) {
             cairo_set_source_rgb(cr, 0.02, 0.02, 0.03);
@@ -1029,6 +1120,7 @@ int main() {
     }
 
     set_torch_led(false);
+    pinch.close_ts();
     cam.close();
     cairo_destroy(cr);
     cairo_surface_destroy(csurf);
