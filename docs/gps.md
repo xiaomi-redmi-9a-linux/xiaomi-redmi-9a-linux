@@ -85,7 +85,7 @@ Staged from `Redmi9A-Stock-Android-10/vendor/`:
 - `/vendor/firmware/MNL.bin` (also `/data/vendor/gps/MNL.bin`)
 
 ### 5.2 Property & Log Shim (`libgnss_prop_shim.so`)
-- **Source:** [src/gnss-prop-shim.c](../src/gnss-prop-shim.c) -> `/vendor/lib/libgnss_prop_shim.so`
+- **Source:** [src/daemons/gnss-prop-shim.c](../src/daemons/gnss-prop-shim.c) -> `/vendor/lib/libgnss_prop_shim.so`
 - **Why needed:** `mnld` loops indefinitely if Android system properties are absent. Preloading `libgnss_prop_shim.so` supplies:
   - `persist.vendor.connsys.chipid` = `"0x6765"` (critical: MT6765 integrated connsys ID; `"0x6631"` fails DSP boot)
   - `vendor.connsys.driver.ready` = `"yes"`
@@ -101,7 +101,7 @@ Staged from `Redmi9A-Stock-Android-10/vendor/`:
 - **`gpsd`** ([overlay/etc/conf.d/gpsd](../overlay/etc/conf.d/gpsd)): Alpine `gpsd` configured with `DEVICES="/dev/ttyGNSS"` and `rc_need="gnss-bridge"`. Clients (`cgps`, `gpspipe`, GeoClue, map apps) connect to `gpsd` normally.
 
 ### 5.4 64-bit `musl` Client & NMEA PTY Bridge (`gnss-bridge` / `gps-test`)
-- **Source:** [src/gnss-bridge.cpp](../src/gnss-bridge.cpp) -> `/usr/local/bin/gnss-bridge` (symlinked as `/usr/local/bin/gps-test`).
+- **Source:** [src/daemons/gnss-bridge.cpp](../src/daemons/gnss-bridge.cpp) -> `/usr/local/bin/gnss-bridge` (symlinked as `/usr/local/bin/gps-test`).
 - **Usage:**
   - `gps-test --seconds 10` — Connects to `IGnss/default` via `libhybris`, starts GNSS tracking, and prints live `[STATUS]`, `[CAPS]`, `[SV]`, `[FIX]`, and 1 Hz NMEA sentences (`$GNGGA`, `$GPGSA`, `$GLGSA`, `$BDGSA`, `$GAGSA`, `$GPGSV`, `$GNRMC`, `$GNVTG`).
   - `gnss-bridge --pty /dev/ttyGNSS --quiet` — Streams standard NMEA-0183 sentences to a PTY symlink (`/dev/ttyGNSS`) for `gpsd`, `geoclue`, or navigation apps.
@@ -113,9 +113,9 @@ Verified outdoors via `gpspipe -r` through `gpsd` (`3.27.3`) on `/dev/ttyGNSS`:
 - **Satellites:** 7 used (`4` GPS + `3` GLONASS, `15` in view), `HDOP 1.35`, `PDOP 1.65`, `VDOP 0.95`, horizontal accuracy `3.8 m` (`$GNACCURACY`).
 
 ### 5.6 Touch Navigation App (`nav-app`)
-- **Source:** [src/nav-app.cpp](../src/nav-app.cpp) -> `/usr/local/bin/nav-app`
+- **Source:** [src/apps/nav-app.cpp](../src/apps/nav-app.cpp) -> `/usr/local/bin/nav-app`
 - **Desktop Entry:** [overlay/usr/share/applications/nav-app.desktop](../overlay/usr/share/applications/nav-app.desktop) (Sxmo menu: **Navigation**)
-- **Build:** `g++ -O2 src/nav-app.cpp -lX11 -lXext -lcairo -lpthread -lm -o nav-app`
+- **Build:** `g++ -O2 src/apps/nav-app.cpp -lX11 -lXext -lcairo -lpthread -lm -o nav-app`
 - **Architecture & Features:**
   - **Zero-Copy X11 Rendering:** Uses `XShmCreateImage` + `XShmPutImage` with a Cairo `RGB24` backbuffer and unified `UiLayout` rectangles (`compute_layout`) for exact draw/touch alignment and `24 px` touch-drag slop.
   - **Live `gpsd` Telemetry:** Connects to `127.0.0.1:2947` (`?WATCH={"enable":true,"json":true}`) with `400 ms` `SO_RCVTIMEO` and immediate `shutdown()` on exit so **`X`** closes the window and process instantaneously.

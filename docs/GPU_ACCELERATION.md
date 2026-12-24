@@ -97,7 +97,7 @@ void *vaddr = vaddr_buf[0];
 ## 5. Performance & Verification Results
 
 ### Raw Compute Benchmark
-Running [`gpu_fps_benchmark`](../src/gpu_fps_benchmark.c) (500 frames of full 3D Gouraud-shaded rotating tetrahedron, specular lighting, depth testing at 720 × 1600):
+Running [`gpu_fps_benchmark`](../src/tools/gpu_fps_benchmark.c) (500 frames of full 3D Gouraud-shaded rotating tetrahedron, specular lighting, depth testing at 720 × 1600):
 ```
 Benchmark Results:
   Frames rendered:  500
@@ -693,14 +693,14 @@ git status
 
 ## 12. Full GPU Feature Bring-Up: Vulkan HWC2, OpenCL, GL4ES & Emulators (2026-12-24)
 
-### A. Vulkan + HWC2 (`src/vulkan-hwc/`)
+### A. Vulkan + HWC2 (`src/tools/vulkan-hwc/`)
 
-To exercise `VK_KHR_android_surface` over HWC2 (`vulkan.mt6765.so` + `libhybris` + `Gralloc4`), [`src/vulkan-hwc/`](../src/vulkan-hwc/) provides:
+To exercise `VK_KHR_android_surface` over HWC2 (`vulkan.mt6765.so` + `libhybris` + `Gralloc4`), [`src/tools/vulkan-hwc/`](../src/tools/vulkan-hwc/) provides:
 
-* [`rd_configstore_service.cpp`](../src/vulkan-hwc/rd_configstore_service.cpp): Minimal `android.hardware.configstore@1.0::ISurfaceFlingerConfigs/default` HIDL responder cross-compiled for `/system/bin/linker64` with `ISurfaceFlingerConfigs`/`IBase` vtable alignment fixes, `WaitForProperty` interposition, `pthread_create` interposition (working around A10 `linker64` / A16 `libc.so` `TlsModule` mismatch), and A10 `libc++` `std::function` callback + `Return<void>` (`0x28` byte) handling.
-* [`rd_hwc_window.c`](../src/vulkan-hwc/rd_hwc_window.c): `librd-hwc-window.so` creating a `720x1600` HWC2 virtual display `ANativeWindow`.
-* [`vulkan_hwc_test.cpp`](../src/vulkan-hwc/vulkan_hwc_test.cpp): Vulkan swapchain clear/present loop (`vulkan-hwc-test`).
-* [`build.sh`](../src/vulkan-hwc/build.sh): Cross-compilation script for `librd-hwc-window.so` and `vulkan-hwc-test`.
+* [`rd_configstore_service.cpp`](../src/tools/vulkan-hwc/rd_configstore_service.cpp): Minimal `android.hardware.configstore@1.0::ISurfaceFlingerConfigs/default` HIDL responder cross-compiled for `/system/bin/linker64` with `ISurfaceFlingerConfigs`/`IBase` vtable alignment fixes, `WaitForProperty` interposition, `pthread_create` interposition (working around A10 `linker64` / A16 `libc.so` `TlsModule` mismatch), and A10 `libc++` `std::function` callback + `Return<void>` (`0x28` byte) handling.
+* [`rd_hwc_window.c`](../src/tools/vulkan-hwc/rd_hwc_window.c): `librd-hwc-window.so` creating a `720x1600` HWC2 virtual display `ANativeWindow`.
+* [`vulkan_hwc_test.cpp`](../src/tools/vulkan-hwc/vulkan_hwc_test.cpp): Vulkan swapchain clear/present loop (`vulkan-hwc-test`).
+* [`build.sh`](../src/tools/vulkan-hwc/build.sh): Cross-compilation script for `librd-hwc-window.so` and `vulkan-hwc-test`.
 
 **Device prerequisites verified & persisted on live phone:**
 1. `/vendor/etc/vintf/manifest.xml` updated for `android.hardware.graphics.mapper` `@4.0::IMapper/default` (matching `/vendor/lib64/hw/android.hardware.graphics.mapper@4.0-impl-mediatek.so`, persisted in `scripts/gpu-common.sh`).

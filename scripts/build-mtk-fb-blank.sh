@@ -4,7 +4,7 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-SRC="$ROOT_DIR/src/mtk-fb-blank.c"
+SRC="$ROOT_DIR/src/daemons/mtk-fb-blank.c"
 OUT="$ROOT_DIR/overlay/usr/local/bin/mtk-fb-blank"
 
 CC="${CROSS_COMPILE}gcc"

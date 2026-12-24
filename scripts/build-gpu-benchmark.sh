@@ -6,7 +6,7 @@ set -eu
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-SRC="$ROOT_DIR/src/gpu_fps_benchmark.c"
+SRC="$ROOT_DIR/src/tools/gpu_fps_benchmark.c"
 OUT_DIR="$ROOT_DIR/overlay/usr/local/bin"
 OUT="$OUT_DIR/gpu_fps_benchmark"
 

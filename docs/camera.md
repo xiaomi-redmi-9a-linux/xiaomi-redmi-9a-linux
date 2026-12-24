@@ -29,7 +29,7 @@ Persisted in `overlay/etc/init.d/`:
 
 ## Userspace Capture Tool (`camera-capture`)
 
-`src/camera-capture.cpp` (installed to `/usr/local/bin/camera-capture`) connects directly to `ICameraProvider@2.4` -> `ICameraDevice@3.5` -> `ICameraDeviceSession@3.5` (`configureStreams_3_5` + `processCaptureRequest` with `gralloc` `YCbCr_420_888` buffers) and writes a full-color `P6` PPM image (or `P5` PGM if the output path ends in `.pgm`).
+`src/tools/camera-capture.cpp` (installed to `/usr/local/bin/camera-capture`) connects directly to `ICameraProvider@2.4` -> `ICameraDevice@3.5` -> `ICameraDeviceSession@3.5` (`configureStreams_3_5` + `processCaptureRequest` with `gralloc` `YCbCr_420_888` buffers) and writes a full-color `P6` PPM image (or `P5` PGM if the output path ends in `.pgm`).
 
 > [!NOTE]
 > `CameraDevice3SessionImpl::configureStreams` (V3.2) in the 32-bit MediaTek HAL zeroes out stream dimensions during internal V3.2-to-V3.5 conversion; `camera-capture` casts the session to `V3_5::ICameraDeviceSession` and calls `configureStreams_3_5` directly.
@@ -46,7 +46,7 @@ droid-media-run camera-capture -c 1 -o /tmp/front.ppm
 
 ## Camera GUI App (`camera-app`)
 
-`src/camera-app.cpp` (installed as `/usr/local/bin/camera-app-bin`, wrapped by `/usr/local/bin/camera-app`, and registered in `/usr/share/applications/camera.desktop` and `/usr/share/sxmo/default_hooks/sxmo_hook_apps.sh` as **Camera** in the Sxmo app menu) provides an Android-style viewfinder UI using X11 `MIT-SHM` + Cairo + `libpng`:
+`src/apps/camera-app.cpp` (installed as `/usr/local/bin/camera-app-bin`, wrapped by `/usr/local/bin/camera-app`, and registered in `/usr/share/applications/camera.desktop` and `/usr/share/sxmo/default_hooks/sxmo_hook_apps.sh` as **Camera** in the Sxmo app menu) provides an Android-style viewfinder UI using X11 `MIT-SHM` + Cairo + `libpng`:
 
 * **Live Preview:** Portrait-rotated color viewfinder (`90°` CW for Rear, `270°` CW + horizontal mirror for Front) using `-O3` `2×2` `NV21 → BGRA` conversion (with 64-row vertical `UV` plane alignment `(height + 63) & ~63`) and `CAIRO_FILTER_FAST` scaling.
 * **Frame & Buffer Sync:** Registers `@3.4::ICameraDeviceCallback` so `V3_4::BnHwCameraDeviceCallback::processCaptureResult_3_4` fires cleanly, reads `CaptureResult3_4::outputBuffers` at offset `0x20` (before `inputBuffer`) to wake the capture loop via `std::condition_variable`, and passes `mHandle = nullptr` after each buffer's first submission for HIDL `BufferCache` reuse.

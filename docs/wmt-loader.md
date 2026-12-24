@@ -10,7 +10,7 @@ Historically, postmarketOS and early Linux ports used **`wmt-pyloader`**, an 850
 3. Listened for kernel firmware requests (`srh_rom_patch` and `srh_patch`) and pushed firmware patch blobs from `/lib/firmware/` via ioctl.
 4. Kept running 24/7 in OpenRC's `boot` runlevel, consuming **~14 MB of RAM** (`VmRSS: 13,920 kB`) just to keep the Python runtime resident.
 
-We implemented a native Rust replacement daemon: **[`src/mtk-wmt-loader`](../src/mtk-wmt-loader/)**.
+We implemented a native Rust replacement daemon: **[`src/daemons/mtk-wmt-loader`](../src/daemons/mtk-wmt-loader/)**.
 
 ---
 
@@ -73,7 +73,7 @@ sequenceDiagram
 
 ## Source Tree Structure
 
-Located at [`src/mtk-wmt-loader/`](../src/mtk-wmt-loader/):
+Located at [`src/daemons/mtk-wmt-loader/`](../src/daemons/mtk-wmt-loader/):
 
 - `Cargo.toml`: Profile configured with `opt-level = "z"`, `lto = true`, `strip = true`, `panic = "abort"`.
 - `Makefile`: Cross-compiles for `aarch64-unknown-linux-musl` with `ld.lld`.

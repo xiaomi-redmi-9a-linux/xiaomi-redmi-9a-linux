@@ -103,7 +103,7 @@ The current route is also selectable with live checkmark indicators directly in 
 
 The kernel's `mt635x-accdet` driver generates input events on `/dev/input/by-path/platform-mt635x-accdet-event` (`SW_HEADPHONE_INSERT` and `SW_MICROPHONE_INSERT` for 4-pole headsets).
 
-The lightweight C daemon `sxmo_jackmon` ([`src/sxmo_jackmon.c`](../src/sxmo_jackmon.c)) runs as a background user service under `superd`:
+The lightweight C daemon `sxmo_jackmon` ([`src/daemons/sxmo_jackmon.c`](../src/daemons/sxmo_jackmon.c)) runs as a background user service under `superd`:
 1. On startup, reads current jack switch state via `ioctl(EVIOCGSW)` and routes audio appropriately.
 2. When headphones are plugged in, automatically switches to headphones and displays an on-screen banner (` Audio Output: Switched to Headphones`).
 3. When unplugged, automatically reverts audio to the built-in speaker (` Audio Output: Switched to Built-in Speaker`).
@@ -115,7 +115,7 @@ The lightweight C daemon `sxmo_jackmon` ([`src/sxmo_jackmon.c`](../src/sxmo_jack
 The Redmi 9A features an onboard MediaTek MT6631 FM receiver module (`/dev/fm`) communicating over I2S to the AFE and MT6357 PMIC.
 
 ### 1. Backend Daemon (`mtk_fm`)
-The native C daemon [`src/mtk_fm.c`](../src/mtk_fm.c) runs at `/usr/local/bin/mtk_fm`:
+The native C daemon [`src/daemons/mtk_fm.c`](../src/daemons/mtk_fm.c) runs at `/usr/local/bin/mtk_fm`:
 * **Device Control:** Controls `/dev/fm` using MediaTek ioctls (`FM_IOCTL_POWERUP`, `FM_IOCTL_POWERDOWN`, `FM_IOCTL_TUNE`, `FM_IOCTL_GETRSSI`).
 * **ALSA Stream Capture:** Opens PCM device 21 (`/dev/snd/pcmC1D21p`) via `tinyalsa` to route FM audio into the AFE interconnect.
 * **MT6357 Codec Transitions:**
@@ -127,7 +127,7 @@ The native C daemon [`src/mtk_fm.c`](../src/mtk_fm.c) runs at `/usr/local/bin/mt
 * **Signal Safety:** Ignores `SIGPIPE` and uses `MSG_NOSIGNAL` on client disconnects to prevent daemon interruption.
 
 ### 2. Touchscreen Frontend (`fm_radio_gui`)
-A high-performance, touch-optimized native GTK3 application written in Rust ([`src/fm_radio_gui/`](../src/fm_radio_gui/)), installed at `/usr/local/bin/fm_radio_gui` (with `/usr/local/bin/fm_radio_gui.py` maintained as a backwards-compatibility symlink):
+A high-performance, touch-optimized native GTK3 application written in Rust ([`src/apps/fm_radio_gui/`](../src/apps/fm_radio_gui/)), installed at `/usr/local/bin/fm_radio_gui` (with `/usr/local/bin/fm_radio_gui.py` maintained as a backwards-compatibility symlink):
 * **Instant Launch:** Sub-40ms startup time (vs ~2.1s in Python) and ultra-low memory footprint (~22 MB RAM vs ~80 MB).
 * **Touch-Friendly UI:** Designed specifically for the 720×1600 touchscreen display with oversized touch targets, dark theme, and high contrast.
 * **Digital Tuner:** 64px cyan live frequency readout, dynamic signal strength (RSSI) badge with dBm display, and interactive frequency slider (87.5–108.0 MHz).
