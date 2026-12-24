@@ -257,10 +257,16 @@ gpu_stage_assets() {
 		chmod 755 "$root_dir/usr/local/bin/gpu_fps_benchmark"
 	fi
 
-	# Ensure GL4ES libGL.so* from overlay is not overwritten by libhybris-stage.
+	# Ensure GL4ES libGL.so* and X11 Vulkan WSI from overlay are not overwritten by libhybris-stage.
 	if [ -e "$repo_dir/overlay/usr/lib/libGL.so.1.2.0" ]; then
 		mkdir -p "$root_dir/usr/lib"
 		cp -a "$repo_dir/overlay/usr/lib/libGL.so"* "$root_dir/usr/lib/"
+	fi
+	if [ -e "$repo_dir/overlay/usr/lib/libvulkan.so.1.2.183" ]; then
+		mkdir -p "$root_dir/usr/lib/libhybris"
+		cp -a "$repo_dir/overlay/usr/lib/libvulkan.so"* "$root_dir/usr/lib/"
+		[ -e "$repo_dir/overlay/usr/lib/libhybris/vulkanplatform_x11.so" ] && \
+			cp -a "$repo_dir/overlay/usr/lib/libhybris/vulkanplatform_x11.so" "$root_dir/usr/lib/libhybris/"
 	fi
 
 	# Ensure vendor VINTF manifest advertises Gralloc mapper@4.0 matching

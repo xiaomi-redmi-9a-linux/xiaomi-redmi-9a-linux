@@ -709,7 +709,10 @@ To exercise `VK_KHR_android_surface` over HWC2 (`vulkan.mt6765.so` + `libhybris`
 
 **Observed result:** `/opt/rd-mesa-pvr/vulkan-hwc/vulkan-hwc-test 10` passes surface capabilities, formats, present modes, and swapchain creation (`720x1600`, `images=4`, `format=37`, `mode=1`) and presents all 10 frames (`vulkan-hwc-test: presented 10 frames`). Remaining probe issues: `rd_hwc_window.c` logs `rd-hwc: presentDisplay err=7` (`HWC2_ERROR_NOT_VALIDATED`, missing `validateDisplay` before `presentDisplay`), and `vulkan-hwc-test` segfaults (`rc=139`) during teardown after presenting.
 
-**Desktop Wayland Vulkan status:** Desktop Wayland/X11 Vulkan presentation (`VK_KHR_wayland_surface` / `VK_KHR_xcb_surface`) is **not** active yet because `/usr/lib/libhybris/vulkanplatform_wayland.so` on the device is currently symlinked to `vulkanplatform_null.so`.
+**Desktop X11 Vulkan status (`Xorg :0`):** Working via `vulkanplatform_x11.so` (`libhybris/hybris/vulkan/platforms/x11/`) + updated `libvulkan.so.1.2.183` (`WANT_X11=1`).
+* `ws.c` auto-selects `vulkanplatform_x11.so` when `DISPLAY` is set and `WAYLAND_DISPLAY` is unset.
+* Advertises `VK_KHR_xcb_surface` and `VK_KHR_xlib_surface` (translating to `VK_KHR_android_surface` over an `X11NativeWindow` `BaseNativeWindow` + `hybris_gralloc_allocate` + `xcb_put_image` presentation).
+* Verified on live `Xorg :0` (`dwm`) with `x11_vk_test` (`690x1510`, 3 swapchain images, `vkQueueSubmit` + `vkQueuePresentKHR` `r=0`) and `retroarch` (`video_driver = "vulkan"`): `Found GPU at index 0: "PowerVR Rogue GE8320"`, `Got 3 swapchain images`, `Using resolution 690x1510`, `Found display driver: "vulkan"`.
 
 ### B. EGL / OpenGL ES
 
