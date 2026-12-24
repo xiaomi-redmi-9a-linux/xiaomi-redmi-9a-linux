@@ -18,6 +18,10 @@ if [ -z "$TARGET_ROOT" ] || [ ! -d "$TARGET_ROOT" ]; then
 fi
 
 if [ ! -d "$MODULE_ROOT" ]; then
+	if [ -f "$REPO_DIR/overlay/usr/lib/xorg/modules/drivers/hwcomposer_drv.so" ]; then
+		printf 'Using production GLX/hwcomposer modules from overlay/usr/lib.\n'
+		exit 0
+	fi
 	printf 'WARNING: GLX module stage not found: %s\n' "$MODULE_ROOT" >&2
 	printf '         Run scripts/build-glx-hybris.sh first.\n' >&2
 	exit 0

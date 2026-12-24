@@ -297,9 +297,9 @@ if [ -d "$FW_DIR" ]; then
     ln -sfT /lib/firmware "$BUILD_DIR/system/etc/firmware" 2>/dev/null || true
 fi
 
-# Stage the validated native HIDL OMX backend before the generic GPU assets,
-# so both libdroidmedia copies in the image are the working build.
-if [ "${BUILD_NATIVE_OMX:-1}" = "1" ] && [ -x "$SCRIPT_DIR/build-native-omx.sh" ]; then
+# Stage the validated native HIDL OMX backend if the cross-sysroot is present;
+# otherwise overlay/usr/lib/libdroidmedia.so provides the pre-staged binary.
+if [ "${BUILD_NATIVE_OMX:-1}" = "1" ] && [ -x "$SCRIPT_DIR/build-native-omx.sh" ] && [ -d "$WORKSPACE_DIR/alpine-rootfs/target-sysroot" ]; then
     echo "       Staging native OMX droidmedia backend..."
     "$SCRIPT_DIR/build-native-omx.sh"
 fi

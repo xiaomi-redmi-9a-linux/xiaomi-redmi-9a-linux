@@ -247,7 +247,11 @@ gpu_stage_assets() {
 			chmod 755 "$root_dir/usr/local/bin/gpu_fps_benchmark"
 		done
 	else
-		gpu_warn "No libhybris stage directory found; set LIBHYBRIS_STAGE_DIR or run scripts/fetch-gpu-from-device.sh."
+		if [ -e "$repo_dir/overlay/usr/lib/libEGL.so.1.0.0" ]; then
+			gpu_log "  using production libhybris artifacts from overlay/usr/lib"
+		else
+			gpu_warn "No libhybris stage directory found; set LIBHYBRIS_STAGE_DIR or run scripts/fetch-gpu-from-device.sh."
+		fi
 	fi
 
 	# The overlay copy may not include a freshly built benchmark binary.
