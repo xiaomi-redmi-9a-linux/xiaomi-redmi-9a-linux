@@ -56,6 +56,12 @@ droid-media-run camera-capture -c 1 -o /tmp/front.ppm
 * **Scene, Timer, Grid, EV, AWB & Resolution:** Top-bar pills toggle **Scene** (`AUTO` / `HDR` / `NIGHT`), **3×3 Grid** (`g`), and **Self-Timer** (`OFF` / `3s` / `10s`); the secondary bar adjusts **EV** (`-2.0..+2.0` in `0.5 EV` steps), **AWB** (`Auto` / `Day` / `Cloud` / `Fluo` / `Tung`), and **Resolution** (`480p` / `720p`).
 * **Switch Camera & Exit:** **Flip** button (or `c`) switches between Rear (`0`) and Front (`1`) cameras with a `100ms` close settle; top-right **Close** button (or `q`/`Esc`) exits cleanly. `ConfigureNotify` resizes the `XShm` surface safely for `dwm` window dimensions.
 
+## Performance & GPU Architecture
+
+* **2-Deep Camera3 Pipelining:** `CameraSession::submit_next()` submits request `N+1` before waiting/converting/drawing frame `N`, overlapping ISP exposure with CPU conversion and X11 presentation.
+* **Viewfinder-Only `MIT-SHM` Blit:** When UI bars/toasts/focus rings are idle (`!ui_dirty`), `camera-app` skips redrawing the top/bottom bars and blits only the viewfinder rectangle (`XShmPutImage`).
+* **Hardware vs. CPU Roles:** Sensor capture, ISP processing (`/dev/camera-isp`), autofocus (`/dev/MAINAF`), LED flash (`sy7803`), and `MDP` (`libdpframework.so`) run in hardware inside `camerahalserver`. `camera-app` performs `NV21 → BGRA` (`-O3` `2×2` block loop) and Cairo UI rendering on the CPU rather than PowerVR GE8320 EGL/GLES, because `Xorg` (`xf86-video-fbdev`) lacks zero-copy X11 EGL presentation (requiring `glReadPixels` readback in an X11 window, whereas direct `hwcomposer` presentation bypasses `dwm`).
+
 ## Prod Rootfs Integration
 
 * `scripts/build-alpine-rootfs.sh` enables `mtk-power-hal`, `android-graphics-allocator`, and `mtk-camera-hal` in the `default` OpenRC runlevel.
