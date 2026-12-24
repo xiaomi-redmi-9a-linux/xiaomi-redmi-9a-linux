@@ -190,7 +190,7 @@ static ReturnBase cb_interfaceChain(void *, void *fn_ptr) {
 }
 
 static ReturnBase cb_interfaceDescriptor(void *, void *fn_ptr) {
-    static hidl_string desc{"android.hardware.camera.device@3.2::ICameraDeviceCallback", 57, false};
+    static hidl_string desc{"android.hardware.camera.device@3.5::ICameraDeviceCallback", 57, false};
     invoke_stdfunc_1arg(fn_ptr, &desc);
     ReturnBase r{};
     return r;
@@ -495,7 +495,7 @@ struct CameraSession {
         static void *vt5[8];
         static FakeFunc fn5;
         init_fn(&fn5, vt5, (void *)cb_process_req);
-        int prev_notify = g_got_notify.load();
+        int prev_result = g_got_result.load();
         ReturnBase ret5{};
         __asm__ __volatile__(
             "mov x8, %0\n" "mov x0, %1\n" "mov x1, %2\n" "mov x2, %3\n" "mov x3, %4\n" "blr %5\n"
@@ -504,10 +504,9 @@ struct CameraSession {
         {
             std::unique_lock<std::mutex> lk(g_cb_mtx);
             g_cb_cv.wait_for(lk, std::chrono::milliseconds(500), [&] {
-                return g_got_notify.load() != prev_notify;
+                return g_got_result.load() != prev_result;
             });
         }
-        usleep(2000);
 
         void *vaddr = nullptr;
         if (hybris_gralloc_lock(handles[idx], 3, 0, 0, (int)width, (int)height, &vaddr) != 0 || !vaddr) {
