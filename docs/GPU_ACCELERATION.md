@@ -702,17 +702,16 @@ To exercise `VK_KHR_android_surface` over HWC2 (`vulkan.mt6765.so` + `libhybris`
 * [`vulkan_hwc_test.cpp`](../src/vulkan-hwc/vulkan_hwc_test.cpp): Vulkan swapchain clear/present loop (`vulkan-hwc-test`).
 * [`build.sh`](../src/vulkan-hwc/build.sh): Cross-compilation script for `librd-hwc-window.so` and `vulkan-hwc-test`.
 
-**Device prerequisites verified on live phone:**
-1. `/vendor/etc/vintf/manifest.xml` updated for `android.hardware.graphics.mapper` `@4.0::IMapper/default` (matching `/vendor/lib64/hw/android.hardware.graphics.mapper@4.0-impl-mediatek.so`) with `hwservicemanager` running.
-2. `/system/bin/servicemanager /dev/vndbinder` running to unblock `vkGetPhysicalDeviceSurfaceFormatsKHR`.
-3. `rd-configstore-service` running and registered (`registerAsService status=0`).
+**Device prerequisites verified & persisted on live phone:**
+1. `/vendor/etc/vintf/manifest.xml` updated for `android.hardware.graphics.mapper` `@4.0::IMapper/default` (matching `/vendor/lib64/hw/android.hardware.graphics.mapper@4.0-impl-mediatek.so`, persisted in `scripts/gpu-common.sh`).
+2. `vndservicemanager` (`/system/bin/servicemanager /dev/vndbinder`) and `rd-configstore` (`/usr/local/bin/rd-configstore-service`) persisted as OpenRC services in `overlay/etc/init.d/` and enabled in `default` runlevel.
 
-**Observed result:** `/opt/rd-mesa-pvr/vulkan-hwc/vulkan-hwc-test 10` passes surface capabilities, formats, present modes, and swapchain creation (`720x1600`, `images=4`, `format=37`, `mode=1`) and presents all 10 frames (`vulkan-hwc-test: presented 10 frames`). Remaining probe issues: `rd_hwc_window.c` logs `rd-hwc: presentDisplay err=7` (`HWC2_ERROR_NOT_VALIDATED`, missing `validateDisplay` before `presentDisplay`), and `vulkan-hwc-test` segfaults (`rc=139`) during teardown after presenting.
+**Observed result:** `/opt/rd-mesa-pvr/vulkan-hwc/vulkan-hwc-test 10` passes surface capabilities, formats, present modes, and swapchain creation (`720x1600`, `images=4`, `format=37`, `mode=1`), presents all 10 frames (`vulkan-hwc-test: presented 10 frames`), and exits cleanly (`rc=0`).
 
-**Desktop X11 Vulkan status (`Xorg :0`):** Working via `vulkanplatform_x11.so` (`libhybris/hybris/vulkan/platforms/x11/`) + updated `libvulkan.so.1.2.183` (`WANT_X11=1`).
-* `ws.c` auto-selects `vulkanplatform_x11.so` when `DISPLAY` is set and `WAYLAND_DISPLAY` is unset.
-* Advertises `VK_KHR_xcb_surface` and `VK_KHR_xlib_surface` (translating to `VK_KHR_android_surface` over an `X11NativeWindow` `BaseNativeWindow` + `hybris_gralloc_allocate` + `xcb_put_image` presentation).
-* Verified on live `Xorg :0` (`dwm`) with `x11_vk_test` (`690x1510`, 3 swapchain images, `vkQueueSubmit` + `vkQueuePresentKHR` `r=0`) and `retroarch` (`video_driver = "vulkan"`): `Found GPU at index 0: "PowerVR Rogue GE8320"`, `Got 3 swapchain images`, `Using resolution 690x1510`, `Found display driver: "vulkan"`.
+**Desktop X11 Vulkan status (`Xorg :0`):** Working via `vulkanplatform_x11.so` (`libhybris/hybris/vulkan/platforms/x11/`) + `libvulkan.so.1.2.183` (`WANT_X11=1`) + `vulkanplatform_null.so` (`WANT_X11` `ws_module` layout):
+* `overlay/etc/environment`, `overlay/etc/profile.d/01-hybris-gpu.sh`, and `overlay/etc/X11/xinit/xserverrc` default `HYBRIS_VULKANPLATFORM=x11`.
+* Advertises `VK_KHR_xcb_surface` and `VK_KHR_xlib_surface`, translating to `VK_KHR_android_surface` over an `X11NativeWindow` (`BaseNativeWindow`) with `hybris_gralloc_allocate` and `MIT-SHM` (`xcb_shm_put_image`) presentation (`BGRA8888` `memcpy` fast-path, `RGB565`, and `RGBA8888`, with `xcb_put_image` fallback).
+* Verified on live `Xorg :0` (`dwm`) with `x11_vk_test` (pixel readback `BGRX=(0,0,255,255)`), `vulkaninfo --summary` (`rc=0` both with and without `DISPLAY=:0`, reporting `PowerVR Rogue GE8320`), and `retroarch` (`video_driver = "vulkan"`).
 
 ### B. EGL / OpenGL ES
 
@@ -728,13 +727,12 @@ Verified `/usr/lib/libOpenCL.so.1.0.0` (`libhybris`) against `/vendor/lib64/libO
 
 ### D. GL4ES (Desktop OpenGL 2.1 over PowerVR GLESv2)
 
-The stock `libhybris` `/usr/lib/libGL.so.1.2.0` (`hybris_glx.c`, ~24 KB) lacked Desktop OpenGL 1.x/2.x and GLX symbols required by desktop applications such as `retroarch` (`glMatrixMode`, `glXCreateWindow`, etc.).
+The stock `libhybris` `/usr/lib/libGL.so.1.2.0` (`hybris_glx.c`, ~24 KB) lacked Desktop OpenGL 1.x/2.x and GLX symbols required by desktop applications such as `retroarch` (`glMatrixMode`, `glXCreateWindow`, etc.), while `Xorg` (`hwc_egl_renderer_init`) requires `hybris-gl` at `/usr/lib/libGL.so.1.2.0`.
 * Cross-compiled `ptitSeb/gl4es` (`v1.1.7`, `-DHYBRIS=ON`) for `aarch64-alpine-linux-musl` using `zyc_clang` + `lld`.
-* Installed on the device at `/usr/lib/libGL.so.1.2.0` (original shim backed up to `/usr/lib/libGL-hybris.so.1.2.0.bak`).
-* Verified initialization: `Using GLES 2.0 backend`, `libhybris driver detected`, `Hardware Full NPOT detected and used`, `EGLImage to Texture2D supported`, `EGLImage to RenderBuffer supported`, `Targeting OpenGL 2.1`.
+* Isolated GL4ES at `/usr/lib/gl4es/libGL.so.1` (`overlay/usr/lib/gl4es/`) so `Xorg :0` keeps `hybris-gl` at `/usr/lib/libGL.so.1.2.0`, and applications needing Desktop OpenGL 2.1 can use `LD_LIBRARY_PATH=/usr/lib/gl4es`.
+* Verified with `LD_LIBRARY_PATH=/usr/lib/gl4es glxinfo -B`: `GL4ES using PowerVR Rogue GE8320` (`OpenGL 2.1`, `direct rendering: Yes`).
 
-### E. Game Emulation (`ppsspp` & `retroarch`)
+### E. Game Emulation & Production Rootfs (`overlay/`)
 
-Installed from Alpine `v3.24` `community` repository:
-* `ppsspp` (`1.19.3-r2`, `/usr/bin/PPSSPPQt`): Links cleanly with Qt5 `wayland`, `wayland-egl`, `eglfs`, `linuxfb`, and `xcb` plugins.
-* `retroarch` (`1.22.2-r1`, `/usr/bin/retroarch`): Verified working with GL4ES (`SDL2: yes`, `Wayland: yes`, `Vulkan: yes`, `OpenGL: yes`, `EGL: yes`). Use the OpenGL / GLES video driver on the Wayland desktop until `vulkanplatform_wayland.so` is built and enabled.
+* **Optional emulators (not included in default rootfs builds):** `retroarch` (`1.22.2-r1`) verified on `Xorg :0` with `vulkan` (`MIT-SHM`) and `gl` (`LD_LIBRARY_PATH=/usr/lib/gl4es`); `pcsx_rearmed_libretro.so` cross-compiled for `aarch64` (`DYNAREC=ari64`, `BUILTIN_GPU=neon`) runs PS1 smoothly. `overlay/usr/share/sxmo/default_hooks/sxmo_hook_apps.sh` adds a conditional RetroArch launcher (`env LD_LIBRARY_PATH=/usr/lib/gl4es HYBRIS_VULKANPLATFORM=x11 retroarch`).
+* **Standalone production rootfs (`scripts/build-alpine-rootfs.sh`):** Validated `libhybris`, `glx-hybris`, `gl4es`, and X11 Vulkan runtime libraries are promoted into `overlay/usr/lib/` so `build-alpine-rootfs.sh` (`IMAGE_SIZE=14G`, `alpine-base`, `openrc`, `e2fsprogs-extra`) builds without depending on `alpine-rootfs/*-stage`.
