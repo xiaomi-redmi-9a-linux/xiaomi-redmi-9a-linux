@@ -19,7 +19,7 @@
 # this build; headless vulkaninfo and compute workloads do not need Wayland.
 if [ -f /usr/share/vulkan/icd.d/redmi9a-pvr.json ]; then
     : "${LIBVULKAN:=/system/lib64/libvulkan.so}"; export LIBVULKAN
-    : "${HYBRIS_VULKANPLATFORM:=null}"; export HYBRIS_VULKANPLATFORM
+    : "${HYBRIS_VULKANPLATFORM:=x11}"; export HYBRIS_VULKANPLATFORM
     : "${HYBRIS_VULKANPLATFORM_DIR:=/usr/lib/libhybris}"; export HYBRIS_VULKANPLATFORM_DIR
     : "${VK_ICD_FILENAMES:=/usr/share/vulkan/icd.d/redmi9a-pvr.json}"; export VK_ICD_FILENAMES
 fi

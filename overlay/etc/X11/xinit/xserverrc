@@ -15,7 +15,7 @@
 : "${LD_LIBRARY_PATH:=/usr/lib:$HYBRIS_LD_LIBRARY_PATH}"; export LD_LIBRARY_PATH
 
 : "${LIBVULKAN:=/system/lib64/libvulkan.so}"; export LIBVULKAN
-: "${HYBRIS_VULKANPLATFORM:=null}"; export HYBRIS_VULKANPLATFORM
+: "${HYBRIS_VULKANPLATFORM:=x11}"; export HYBRIS_VULKANPLATFORM
 : "${HYBRIS_VULKANPLATFORM_DIR:=/usr/lib/libhybris}"; export HYBRIS_VULKANPLATFORM_DIR
 : "${VK_ICD_FILENAMES:=/usr/share/vulkan/icd.d/redmi9a-pvr.json}"; export VK_ICD_FILENAMES
 
