@@ -267,6 +267,8 @@ gpu_stage_assets() {
 		cp -a "$repo_dir/overlay/usr/lib/libvulkan.so"* "$root_dir/usr/lib/"
 		[ -e "$repo_dir/overlay/usr/lib/libhybris/vulkanplatform_x11.so" ] && \
 			cp -a "$repo_dir/overlay/usr/lib/libhybris/vulkanplatform_x11.so" "$root_dir/usr/lib/libhybris/"
+		[ -e "$repo_dir/overlay/usr/lib/libhybris/vulkanplatform_null.so" ] && \
+			cp -a "$repo_dir/overlay/usr/lib/libhybris/vulkanplatform_null.so" "$root_dir/usr/lib/libhybris/"
 	fi
 
 	# Ensure vendor VINTF manifest advertises Gralloc mapper@4.0 matching
