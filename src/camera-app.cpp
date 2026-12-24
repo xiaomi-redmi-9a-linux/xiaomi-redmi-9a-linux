@@ -667,6 +667,9 @@ int main() {
 
     std::vector<uint8_t> frame_bgra;
     std::vector<uint8_t> thumb_bgra;
+    uint32_t thumb_w = 0, thumb_h = 0;
+    std::string last_photo_name;
+    bool viewing_photo = false;
     int photo_count = 0;
     std::string toast_msg;
     int toast_frames = 0;
@@ -706,28 +709,78 @@ int main() {
                 cr = cairo_create(csurf);
             } else if (ev.type == KeyPress) {
                 KeySym ks = XLookupKeysym(&ev.xkey, 0);
-                if (ks == XK_Escape || ks == XK_q || ks == XK_Q) running = false;
-                else if (ks == XK_space || ks == XK_Return) do_capture = true;
-                else if (ks == XK_c || ks == XK_C) do_flip = true;
+                if (viewing_photo) {
+                    if (ks == XK_Escape || ks == XK_space || ks == XK_Return || ks == XK_q || ks == XK_Q) {
+                        viewing_photo = false;
+                    }
+                } else {
+                    if (ks == XK_Escape || ks == XK_q || ks == XK_Q) running = false;
+                    else if (ks == XK_space || ks == XK_Return) do_capture = true;
+                    else if (ks == XK_c || ks == XK_C) do_flip = true;
+                }
             } else if (ev.type == ButtonPress && ev.xbutton.button == Button1) {
                 int bx = ev.xbutton.x, by = ev.xbutton.y;
-                int bar_h = 220;
-                int bar_y = win_h - bar_h;
-                int cy = bar_y + bar_h / 2;
-                int cx_shutter = win_w / 2;
-                int cx_flip = win_w - 130;
-                // Top-right close button
-                if (bx >= win_w - 110 && by <= 110) {
-                    running = false;
-                } else if (std::hypot(bx - cx_shutter, by - cy) <= 72) {
-                    do_capture = true;
-                } else if (std::hypot(bx - cx_flip, by - cy) <= 60) {
-                    do_flip = true;
+                if (viewing_photo) {
+                    viewing_photo = false;
+                } else {
+                    int bar_h = 220;
+                    int bar_y = win_h - bar_h;
+                    int cy = bar_y + bar_h / 2;
+                    int cx_thumb = 130;
+                    int cx_shutter = win_w / 2;
+                    int cx_flip = win_w - 130;
+                    // Top-right close button
+                    if (bx >= win_w - 110 && by <= 110) {
+                        running = false;
+                    } else if (!thumb_bgra.empty() && std::hypot(bx - cx_thumb, by - cy) <= 55) {
+                        viewing_photo = true;
+                    } else if (std::hypot(bx - cx_shutter, by - cy) <= 72) {
+                        do_capture = true;
+                    } else if (std::hypot(bx - cx_flip, by - cy) <= 60) {
+                        do_flip = true;
+                    }
                 }
             }
         }
 
         if (!running) break;
+
+        if (viewing_photo && !thumb_bgra.empty()) {
+            cairo_set_source_rgb(cr, 0.02, 0.02, 0.03);
+            cairo_paint(cr);
+            int top_h = 84;
+            double scale = std::min((double)win_w / thumb_w, (double)(win_h - top_h - 100) / thumb_h);
+            int dst_w = (int)(thumb_w * scale);
+            int dst_h = (int)(thumb_h * scale);
+            int dst_x = (win_w - dst_w) / 2;
+            int dst_y = top_h + ((win_h - top_h - 100) - dst_h) / 2;
+            cairo_surface_t *psurf = cairo_image_surface_create_for_data(
+                thumb_bgra.data(), CAIRO_FORMAT_RGB24, (int)thumb_w, (int)thumb_h, (int)(thumb_w * 4));
+            cairo_save(cr);
+            cairo_translate(cr, dst_x, dst_y);
+            cairo_scale(cr, scale, scale);
+            cairo_set_source_surface(cr, psurf, 0, 0);
+            cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
+            cairo_paint(cr);
+            cairo_restore(cr);
+            cairo_surface_destroy(psurf);
+
+            cairo_select_font_face(cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+            cairo_set_font_size(cr, 22);
+            cairo_set_source_rgb(cr, 0.95, 0.95, 0.97);
+            cairo_move_to(cr, 28, 52);
+            cairo_show_text(cr, last_photo_name.c_str());
+
+            cairo_set_source_rgb(cr, 0.75, 0.75, 0.8);
+            cairo_set_font_size(cr, 20);
+            cairo_move_to(cr, (win_w - 240) / 2, win_h - 42);
+            cairo_show_text(cr, "Tap anywhere to return");
+
+            XShmPutImage(dpy, win, gc, ximg, 0, 0, 0, 0, (unsigned)win_w, (unsigned)win_h, False);
+            XFlush(dpy);
+            usleep(30000);
+            continue;
+        }
 
         if (do_flip) {
             cur_cam = 1 - cur_cam;
@@ -746,6 +799,9 @@ int main() {
                 if (save_png_bgra(full_path.c_str(), frame_bgra.data(), fw, fh)) {
                     photo_count++;
                     thumb_bgra = frame_bgra;
+                    thumb_w = fw;
+                    thumb_h = fh;
+                    last_photo_name = short_name;
                     toast_msg = "Saved " + short_name;
                     toast_frames = 45;
                     flash_frames = 3;
@@ -807,13 +863,17 @@ int main() {
 
             // Toast pill
             if (toast_frames > 0) {
-                cairo_set_source_rgba(cr, 0.08, 0.08, 0.1, 0.85);
-                int tw = 380, th = 48, tx = (win_w - tw) / 2, ty = win_h - bar_h - 70;
+                int tw = 440, th = 50, tx = (win_w - tw) / 2, ty = win_h - bar_h - 74;
+                cairo_set_source_rgba(cr, 0.08, 0.12, 0.08, 0.9);
                 cairo_rectangle(cr, tx, ty, tw, th);
                 cairo_fill(cr);
-                cairo_set_source_rgb(cr, 0.95, 0.95, 0.95);
+                cairo_set_source_rgb(cr, 0.3, 0.85, 0.4);
+                cairo_set_line_width(cr, 2.0);
+                cairo_rectangle(cr, tx, ty, tw, th);
+                cairo_stroke(cr);
+                cairo_set_source_rgb(cr, 0.95, 0.98, 0.95);
                 cairo_set_font_size(cr, 20);
-                cairo_move_to(cr, tx + 20, ty + 31);
+                cairo_move_to(cr, tx + 20, ty + 32);
                 cairo_show_text(cr, toast_msg.c_str());
                 toast_frames--;
             }
@@ -845,8 +905,8 @@ int main() {
                 cairo_paint(cr);
             }
             cairo_restore(cr);
-            cairo_set_source_rgb(cr, 0.5, 0.5, 0.55);
-            cairo_set_line_width(cr, 2.5);
+            cairo_set_source_rgb(cr, thumb_bgra.empty() ? 0.5 : 0.95, thumb_bgra.empty() ? 0.5 : 0.95, thumb_bgra.empty() ? 0.55 : 1.0);
+            cairo_set_line_width(cr, thumb_bgra.empty() ? 2.5 : 3.5);
             cairo_arc(cr, cx_thumb, cy, 44, 0, 2 * M_PI);
             cairo_stroke(cr);
 
