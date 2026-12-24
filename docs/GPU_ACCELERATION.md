@@ -688,3 +688,50 @@ git status
 - **PowerVR Documentation:** Imagination Technologies PVR Rogue Series
 - **Vulkan Specification:** https://www.khronos.org/vulkan/
 - **Workspace Location:** [`mesa-pvr/`](../../mesa-pvr/)
+
+---
+
+## 12. Full GPU Feature Bring-Up: Vulkan HWC2, OpenCL, GL4ES & Emulators (2026-12-24)
+
+### A. Vulkan + HWC2 (`src/vulkan-hwc/`)
+
+To exercise `VK_KHR_android_surface` over HWC2 (`vulkan.mt6765.so` + `libhybris` + `Gralloc4`), [`src/vulkan-hwc/`](../src/vulkan-hwc/) provides:
+
+* [`rd_configstore_service.cpp`](../src/vulkan-hwc/rd_configstore_service.cpp): Minimal `android.hardware.configstore@1.0::ISurfaceFlingerConfigs/default` HIDL responder cross-compiled for `/system/bin/linker64` with `ISurfaceFlingerConfigs`/`IBase` vtable alignment fixes, `WaitForProperty` interposition, `pthread_create` interposition (working around A10 `linker64` / A16 `libc.so` `TlsModule` mismatch), and A10 `libc++` `std::function` callback + `Return<void>` (`0x28` byte) handling.
+* [`rd_hwc_window.c`](../src/vulkan-hwc/rd_hwc_window.c): `librd-hwc-window.so` creating a `720x1600` HWC2 virtual display `ANativeWindow`.
+* [`vulkan_hwc_test.cpp`](../src/vulkan-hwc/vulkan_hwc_test.cpp): Vulkan swapchain clear/present loop (`vulkan-hwc-test`).
+* [`build.sh`](../src/vulkan-hwc/build.sh): Cross-compilation script for `librd-hwc-window.so` and `vulkan-hwc-test`.
+
+**Device prerequisites verified on live phone:**
+1. `/vendor/etc/vintf/manifest.xml` updated for `android.hardware.graphics.mapper` `@4.0::IMapper/default` (matching `/vendor/lib64/hw/android.hardware.graphics.mapper@4.0-impl-mediatek.so`) with `hwservicemanager` running.
+2. `/system/bin/servicemanager /dev/vndbinder` running to unblock `vkGetPhysicalDeviceSurfaceFormatsKHR`.
+3. `rd-configstore-service` running and registered (`registerAsService status=0`).
+
+**Observed result:** `/opt/rd-mesa-pvr/vulkan-hwc/vulkan-hwc-test 10` passes surface capabilities, formats, present modes, and swapchain creation (`720x1600`, `images=4`, `format=37`, `mode=1`) and presents all 10 frames (`vulkan-hwc-test: presented 10 frames`). Remaining probe issues: `rd_hwc_window.c` logs `rd-hwc: presentDisplay err=7` (`HWC2_ERROR_NOT_VALIDATED`, missing `validateDisplay` before `presentDisplay`), and `vulkan-hwc-test` segfaults (`rc=139`) during teardown after presenting.
+
+**Desktop Wayland Vulkan status:** Desktop Wayland/X11 Vulkan presentation (`VK_KHR_wayland_surface` / `VK_KHR_xcb_surface`) is **not** active yet because `/usr/lib/libhybris/vulkanplatform_wayland.so` on the device is currently symlinked to `vulkanplatform_null.so`.
+
+### B. EGL / OpenGL ES
+
+Verified via `EGL_PLATFORM=fbdev eglinfo`:
+* **EGL vendor:** `Imagination Technologies` (`1.4 build 1.13@5776728`)
+* **Client APIs:** `OpenGL_ES` (with `EGL_EXT_image_dma_buf_import`, `EGL_EXT_image_dma_buf_import_modifiers`, `EGL_IMG_cl_image`, `EGL_KHR_create_context`, `EGL_KHR_fence_sync`, `EGL_KHR_surfaceless_context`)
+
+### C. OpenCL 1.2
+
+Verified `/usr/lib/libOpenCL.so.1.0.0` (`libhybris`) against `/vendor/lib64/libOpenCL.so` and `/vendor/lib64/libPVROCL.so`:
+* **Platform:** `Imagination Technologies | PowerVR | OpenCL 1.2`
+* **Device:** `PowerVR GE8320 (CU=1, 400 MHz, mem=1395 MB)`
+
+### D. GL4ES (Desktop OpenGL 2.1 over PowerVR GLESv2)
+
+The stock `libhybris` `/usr/lib/libGL.so.1.2.0` (`hybris_glx.c`, ~24 KB) lacked Desktop OpenGL 1.x/2.x and GLX symbols required by desktop applications such as `retroarch` (`glMatrixMode`, `glXCreateWindow`, etc.).
+* Cross-compiled `ptitSeb/gl4es` (`v1.1.7`, `-DHYBRIS=ON`) for `aarch64-alpine-linux-musl` using `zyc_clang` + `lld`.
+* Installed on the device at `/usr/lib/libGL.so.1.2.0` (original shim backed up to `/usr/lib/libGL-hybris.so.1.2.0.bak`).
+* Verified initialization: `Using GLES 2.0 backend`, `libhybris driver detected`, `Hardware Full NPOT detected and used`, `EGLImage to Texture2D supported`, `EGLImage to RenderBuffer supported`, `Targeting OpenGL 2.1`.
+
+### E. Game Emulation (`ppsspp` & `retroarch`)
+
+Installed from Alpine `v3.24` `community` repository:
+* `ppsspp` (`1.19.3-r2`, `/usr/bin/PPSSPPQt`): Links cleanly with Qt5 `wayland`, `wayland-egl`, `eglfs`, `linuxfb`, and `xcb` plugins.
+* `retroarch` (`1.22.2-r1`, `/usr/bin/retroarch`): Verified working with GL4ES (`SDL2: yes`, `Wayland: yes`, `Vulkan: yes`, `OpenGL: yes`, `EGL: yes`). Use the OpenGL / GLES video driver on the Wayland desktop until `vulkanplatform_wayland.so` is built and enabled.
