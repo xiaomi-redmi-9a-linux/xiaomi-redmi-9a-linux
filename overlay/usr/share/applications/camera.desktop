@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Camera
+Comment=Take photos with rear and front cameras
+Exec=/usr/local/bin/camera-app
+Type=Application
+Terminal=false
+Categories=AudioVideo;Graphics;Photography;

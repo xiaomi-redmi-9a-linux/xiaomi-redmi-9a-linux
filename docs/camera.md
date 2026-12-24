@@ -43,3 +43,12 @@ droid-media-run camera-capture -c 0 -o /tmp/rear.ppm
 # Capture 640x480 color PPM from front camera (1)
 droid-media-run camera-capture -c 1 -o /tmp/front.ppm
 ```
+
+## Camera GUI App (`camera-app`)
+
+`src/camera-app.cpp` (installed as `/usr/local/bin/camera-app-bin`, wrapped by `/usr/local/bin/camera-app`, and registered in `/usr/share/applications/camera.desktop` as **Camera** in the Sxmo app menu) provides an Android-style viewfinder UI using X11 `MIT-SHM` + Cairo + `libpng`:
+
+* Live portrait-rotated preview (`90°` CW for Rear, `270°` CW + horizontal mirror for Front)
+* Circular **Shutter** button (or `Space`/`Enter`) saves `~/Pictures/IMG_YYYYMMDD_HHMMSS.png` with a flash & toast notification and updates the bottom-left thumbnail
+* **Flip** button (or `c`) switches between Rear (`0`) and Front (`1`) cameras
+* Top-right **Close** button (or `q`/`Esc`) exits cleanly

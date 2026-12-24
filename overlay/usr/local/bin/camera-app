@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/local/bin/droid-media-run /usr/local/bin/camera-app-bin "$@"
