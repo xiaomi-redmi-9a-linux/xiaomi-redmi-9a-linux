@@ -79,7 +79,7 @@ case "$WMCLASS" in
 			$icon_cfg GPS $(
 				rc-service gpsd status >/dev/null 2>&1 &&
 				printf "%s" "$icon_ton" || printf "%s" "$icon_tof"
-			) ^ 1 ^ doas /usr/local/bin/gps-toggle.sh toggle && sxmo_notify_user.sh "$(rc-service gpsd status >/dev/null 2>&1 && echo 'GPS enabled' || echo 'GPS disabled')"
+			) ^ 1 ^ doas /usr/local/bin/gps-toggle.sh toggle && (rc-service gpsd status >/dev/null 2>&1 && sxmo_notify_user.sh 'GPS enabled' || sxmo_notify_user.sh 'GPS disabled')
 			$(test "$SXMO_WM" = dwm && printf %b "$icon_cfg Invert Colors ^ 1 ^ xcalib -a -invert")
 			$icon_clk Change Timezone            ^ 1 ^ sxmo_timezonechange.sh
 			$icon_zzz Auto-suspend $(
