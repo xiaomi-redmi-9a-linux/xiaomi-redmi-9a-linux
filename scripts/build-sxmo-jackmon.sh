@@ -4,7 +4,7 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-SRC="$ROOT_DIR/src/daemons/sxmo_jackmon.c"
+SRC="$ROOT_DIR/src/audio/sxmo_jackmon.c"
 OUT="$ROOT_DIR/overlay/usr/bin/sxmo_jackmon"
 
 CC="${CROSS_COMPILE}gcc"

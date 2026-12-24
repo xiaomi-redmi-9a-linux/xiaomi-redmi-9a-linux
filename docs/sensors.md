@@ -57,7 +57,7 @@ To resolve this, we implemented **`mtk-sensor-proxy`**, a native daemon written 
 
 ## 3. Native Rust Implementation (`mtk-sensor-proxy`)
 
-The daemon is located in `src/daemons/mtk-sensor-proxy/`:
+The daemon is located in `src/sensors/mtk-sensor-proxy/`:
 - **Language:** Rust (edition 2021)
 - **D-Bus Library:** `zbus` 4.x
 - **Target:** `aarch64-unknown-linux-musl` (pure static binary, zero dynamic dependencies)

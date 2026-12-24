@@ -1,4 +1,4 @@
-﻿# USB Wi-Fi Deauth Tool (authorized testing only)
+# USB Wi-Fi Deauth Tool (authorized testing only)
 
 This workspace includes a small native GTK3 tool for **authorized** Wi-Fi deauthentication testing using an external USB Wi-Fi adapter on the Redmi 9A Alpine/Sxmo build.
 
@@ -11,7 +11,7 @@ This workspace includes a small native GTK3 tool for **authorized** Wi-Fi deauth
 
 ## Components
 
-- Source: `xiaomi-redmi-9a-linux/src/apps/wifi-deauth-rs/` (Rust + GTK3)
+- Source: `xiaomi-redmi-9a-linux/src/wireless/wifi-deauth-rs/` (Rust + GTK3)
 - Installed binary: `overlay/usr/local/bin/wifi-deauth-rs`
 - Launcher: `overlay/usr/local/bin/wifi-deauth-gui` (runs via `doas`)
 - doas rule: `overlay/etc/doas.d/53-wifi-deauth.conf`
@@ -44,7 +44,7 @@ After flashing a kernel with this fix, `ip link set wlan1 up` and `iw dev wlan1 
 ## Build (on device)
 
 ```sh
-cd /path/to/xiaomi-redmi-9a-linux/src/apps/wifi-deauth-rs
+cd /path/to/xiaomi-redmi-9a-linux/src/wireless/wifi-deauth-rs
 cargo build --release
 install -m 0755 target/release/wifi-deauth-rs /usr/local/bin/wifi-deauth-rs
 ```
