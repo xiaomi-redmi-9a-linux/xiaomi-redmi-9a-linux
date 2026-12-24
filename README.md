@@ -145,30 +145,19 @@ Wi-Fi is powered by the lightweight `nl80211` netlink bridge:
 
 ---
 
-### Step 1: Prepare the MicroSD Card
+### Step 1: Build and Copy `linux-rootfs.ext4` to the MicroSD Card
 
-Connect your MicroSD card to your PC, identify its device node (e.g. `/dev/sdb`), and run the automated installer:
+Build the standalone 14 GiB ext4 loop image (used with loopback boot on `/dev/loop0`):
 
 ```bash
 git clone https://github.com/xiaomi-redmi-9a-linux/xiaomi-redmi-9a-linux.git
 cd xiaomi-redmi-9a-linux
 
-# Run installer (replace /dev/sdb with your actual SD card device!)
-sudo ./scripts/install-sd.sh /dev/sdb
-```
-
-The script will:
-1. Format partition 1 as `ext4` labeled `linux-rootfs`.
-2. Download and extract the latest Alpine Linux ARM64 rootfs.
-3. Install the device overlay (Sxmo profile, audio routing, tinydm auto-login, `nmcli` bridge, and input hooks).
-
-#### Alternative: Build Standalone Loop Image (`linux-rootfs.ext4`)
-To build a standalone 5 GiB ext4 disk image (used with loopback boot on `/dev/loop0`):
-```bash
-# Generate linux-rootfs.ext4
+# Generate linux-rootfs.ext4 (override size with e.g. IMAGE_SIZE=5G if needed)
 ./scripts/build-alpine-rootfs.sh [optional-output-path]
 ```
-The script uses `fakeroot mkfs.ext4` to generate the image with the complete repository overlay, OpenRC runlevel links, sanitized Wi-Fi configs, and embedded firmware symlinks.
+
+The script uses `fakeroot mkfs.ext4` to generate `linux-rootfs.ext4` with the complete repository overlay, OpenRC runlevel links, sanitized Wi-Fi configs, GPU/hybris assets, and embedded firmware symlinks. Copy `linux-rootfs.ext4` to the root of your exFAT-formatted MicroSD card (`/dev/mmcblk1p1`).
 
 ---
 
