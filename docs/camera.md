@@ -29,7 +29,7 @@ Persisted in `overlay/etc/init.d/`:
 
 ## Userspace Capture Tool (`camera-capture`)
 
-`src/camera-capture.cpp` (installed to `/usr/local/bin/camera-capture`) connects directly to `ICameraProvider@2.4` -> `ICameraDevice@3.5` -> `ICameraDeviceSession@3.5` (`configureStreams_3_5` + `processCaptureRequest` with `gralloc` `YCbCr_420_888` buffers) and writes a `P5` PGM image of the captured Y plane.
+`src/camera-capture.cpp` (installed to `/usr/local/bin/camera-capture`) connects directly to `ICameraProvider@2.4` -> `ICameraDevice@3.5` -> `ICameraDeviceSession@3.5` (`configureStreams_3_5` + `processCaptureRequest` with `gralloc` `YCbCr_420_888` buffers) and writes a full-color `P6` PPM image (or `P5` PGM if the output path ends in `.pgm`).
 
 > [!NOTE]
 > `CameraDevice3SessionImpl::configureStreams` (V3.2) in the 32-bit MediaTek HAL zeroes out stream dimensions during internal V3.2-to-V3.5 conversion; `camera-capture` casts the session to `V3_5::ICameraDeviceSession` and calls `configureStreams_3_5` directly.
@@ -37,9 +37,9 @@ Persisted in `overlay/etc/init.d/`:
 ### Usage
 
 ```sh
-# Capture 640x480 from rear camera (0)
-droid-media-run camera-capture -c 0 -o /tmp/rear.pgm
+# Capture 640x480 color PPM from rear camera (0)
+droid-media-run camera-capture -c 0 -o /tmp/rear.ppm
 
-# Capture 640x480 from front camera (1)
-droid-media-run camera-capture -c 1 -o /tmp/front.pgm
+# Capture 640x480 color PPM from front camera (1)
+droid-media-run camera-capture -c 1 -o /tmp/front.ppm
 ```

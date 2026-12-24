@@ -420,14 +420,41 @@ int main(int argc, char **argv) {
     void *vaddr = nullptr;
     if (hybris_gralloc_lock(handle, 3, 0, 0, (int)width, (int)height, &vaddr) == 0 && vaddr) {
         const uint8_t *p = (const uint8_t *)vaddr;
+        uint32_t aligned_h = (height + 63u) & ~63u;
+        const uint8_t *uv = p + stride * aligned_h;
         printf("Captured %ux%u (stride=%u) from %s, first 8 Y bytes: %02x %02x %02x %02x %02x %02x %02x %02x\n",
                width, height, stride, cam_name_buf, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
         if (out_pgm) {
             FILE *fp = fopen(out_pgm, "wb");
             if (fp) {
-                fprintf(fp, "P5\n%u %u\n255\n", width, height);
-                for (uint32_t y = 0; y < height; y++) {
-                    fwrite(p + y * stride, 1, width, fp);
+                size_t olen = strlen(out_pgm);
+                bool is_pgm = (olen >= 4 && strcmp(out_pgm + olen - 4, ".pgm") == 0);
+                if (is_pgm) {
+                    fprintf(fp, "P5\n%u %u\n255\n", width, height);
+                    for (uint32_t y = 0; y < height; y++) {
+                        fwrite(p + y * stride, 1, width, fp);
+                    }
+                } else {
+                    fprintf(fp, "P6\n%u %u\n255\n", width, height);
+                    uint8_t *row = new uint8_t[width * 3];
+                    for (uint32_t y = 0; y < height; y++) {
+                        const uint8_t *yp = p + y * stride;
+                        const uint8_t *uvp = uv + (y / 2) * stride;
+                        for (uint32_t x = 0; x < width; x++) {
+                            int Y = yp[x];
+                            int V = uvp[x & ~1u];
+                            int U = uvp[(x & ~1u) + 1];
+                            int c = Y - 16, d = U - 128, e = V - 128;
+                            int r = (298 * c + 409 * e + 128) >> 8;
+                            int g = (298 * c - 100 * d - 208 * e + 128) >> 8;
+                            int b = (298 * c + 516 * d + 128) >> 8;
+                            row[x * 3 + 0] = (uint8_t)(r < 0 ? 0 : (r > 255 ? 255 : r));
+                            row[x * 3 + 1] = (uint8_t)(g < 0 ? 0 : (g > 255 ? 255 : g));
+                            row[x * 3 + 2] = (uint8_t)(b < 0 ? 0 : (b > 255 ? 255 : b));
+                        }
+                        fwrite(row, 1, width * 3, fp);
+                    }
+                    delete[] row;
                 }
                 fclose(fp);
                 printf("Saved %s\n", out_pgm);
