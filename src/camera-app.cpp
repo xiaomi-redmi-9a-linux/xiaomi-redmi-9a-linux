@@ -10,12 +10,14 @@
 
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <dlfcn.h>
+#include <mutex>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -160,6 +162,8 @@ static void *g_sessClose = nullptr;
 
 static std::atomic<int> g_got_notify{0};
 static std::atomic<int> g_got_result{0};
+static std::mutex g_cb_mtx;
+static std::condition_variable g_cb_cv;
 
 static int cb_ret_false(void *) { return 0; }
 static void cb_ret_void(void *) {}
@@ -194,12 +198,14 @@ static ReturnBase cb_interfaceDescriptor(void *, void *fn_ptr) {
 
 static ReturnBase cb_processCaptureResult(void *, const hidl_vec<uint8_t> *) {
     g_got_result.fetch_add(1);
+    g_cb_cv.notify_all();
     ReturnBase r{};
     return r;
 }
 
 static ReturnBase cb_notify(void *, const hidl_vec<uint8_t> *) {
     g_got_notify.fetch_add(1);
+    g_cb_cv.notify_all();
     ReturnBase r{};
     return r;
 }
@@ -321,6 +327,56 @@ static bool init_hidl_globals() {
 }
 
 /* ── Camera Session wrapper ─────────────────────────────────────────────── */
+
+__attribute__((optimize("O3")))
+static void convert_nv21_to_bgra(const uint8_t *p, uint32_t stride, uint32_t width, uint32_t height,
+                                 int cam_idx, uint8_t *bgra_out) {
+    uint32_t aligned_h = (height + 63u) & ~63u;
+    const uint8_t *uv = p + stride * aligned_h;
+    const uint32_t rw = height;
+    uint32_t *dst32 = (uint32_t *)bgra_out;
+
+    auto clamp8 = [](int v) -> uint32_t {
+        return (uint32_t)(v < 0 ? 0 : (v > 255 ? 255 : v));
+    };
+
+    for (uint32_t y = 0; y < height; y += 2) {
+        const uint8_t *yp0 = p + y * stride;
+        const uint8_t *yp1 = yp0 + stride;
+        const uint8_t *uvp = uv + (y >> 1) * stride;
+        for (uint32_t x = 0; x < width; x += 2) {
+            int V = uvp[x] - 128;
+            int U = uvp[x + 1] - 128;
+            int cr = 409 * V + 128;
+            int cg = -100 * U - 208 * V + 128;
+            int cb = 516 * U + 128;
+
+            int c00 = 298 * (yp0[x] - 16);
+            int c01 = 298 * (yp0[x + 1] - 16);
+            int c10 = 298 * (yp1[x] - 16);
+            int c11 = 298 * (yp1[x + 1] - 16);
+
+            uint32_t px00 = 0xFF000000u | (clamp8((c00 + cr) >> 8) << 16) | (clamp8((c00 + cg) >> 8) << 8) | clamp8((c00 + cb) >> 8);
+            uint32_t px01 = 0xFF000000u | (clamp8((c01 + cr) >> 8) << 16) | (clamp8((c01 + cg) >> 8) << 8) | clamp8((c01 + cb) >> 8);
+            uint32_t px10 = 0xFF000000u | (clamp8((c10 + cr) >> 8) << 16) | (clamp8((c10 + cg) >> 8) << 8) | clamp8((c10 + cb) >> 8);
+            uint32_t px11 = 0xFF000000u | (clamp8((c11 + cr) >> 8) << 16) | (clamp8((c11 + cg) >> 8) << 8) | clamp8((c11 + cb) >> 8);
+
+            if (cam_idx == 0) {
+                uint32_t rx = height - 1 - y;
+                dst32[(size_t)x * rw + rx] = px00;
+                dst32[(size_t)(x + 1) * rw + rx] = px01;
+                dst32[(size_t)x * rw + (rx - 1)] = px10;
+                dst32[(size_t)(x + 1) * rw + (rx - 1)] = px11;
+            } else {
+                uint32_t ry = width - 1 - x;
+                dst32[(size_t)ry * rw + y] = px00;
+                dst32[(size_t)(ry - 1) * rw + y] = px01;
+                dst32[(size_t)ry * rw + (y + 1)] = px10;
+                dst32[(size_t)(ry - 1) * rw + (y + 1)] = px11;
+            }
+        }
+    }
+}
 
 struct CameraSession {
     static constexpr int kBufCount = 3;
@@ -445,10 +501,13 @@ struct CameraSession {
             "mov x8, %0\n" "mov x0, %1\n" "mov x1, %2\n" "mov x2, %3\n" "mov x3, %4\n" "blr %5\n"
             : : "r"(&ret5), "r"(g_session), "r"(&reqs), "r"(&caches), "r"(&fn5), "r"(g_processReq) : "x0", "x1", "x2", "x3", "x8", "memory", "cc");
 
-        for (int i = 0; i < 60 && g_got_notify.load() == prev_notify; i++) {
-            usleep(10000);
+        {
+            std::unique_lock<std::mutex> lk(g_cb_mtx);
+            g_cb_cv.wait_for(lk, std::chrono::milliseconds(500), [&] {
+                return g_got_notify.load() != prev_notify;
+            });
         }
-        usleep(12000);
+        usleep(2000);
 
         void *vaddr = nullptr;
         if (hybris_gralloc_lock(handles[idx], 3, 0, 0, (int)width, (int)height, &vaddr) != 0 || !vaddr) {
@@ -456,46 +515,8 @@ struct CameraSession {
         }
 
         const uint8_t *p = (const uint8_t *)vaddr;
-        uint32_t aligned_h = (height + 63u) & ~63u;
-        const uint8_t *uv = p + stride * aligned_h;
-
-        // Portrait orientation: rot_w = height (480), rot_h = width (640)
-        uint32_t rw = height, rh = width;
-        bgra_out.resize((size_t)rw * rh * 4);
-        uint8_t *dst = bgra_out.data();
-
-        for (uint32_t y = 0; y < height; y++) {
-            const uint8_t *yp = p + y * stride;
-            const uint8_t *uvp = uv + (y / 2) * stride;
-            for (uint32_t x = 0; x < width; x++) {
-                int Y = yp[x];
-                int V = uvp[x & ~1u];
-                int U = uvp[(x & ~1u) + 1];
-                int c = Y - 16, d = U - 128, e = V - 128;
-                int r = (298 * c + 409 * e + 128) >> 8;
-                int g = (298 * c - 100 * d - 208 * e + 128) >> 8;
-                int b = (298 * c + 516 * d + 128) >> 8;
-                uint8_t R = (uint8_t)(r < 0 ? 0 : (r > 255 ? 255 : r));
-                uint8_t G = (uint8_t)(g < 0 ? 0 : (g > 255 ? 255 : g));
-                uint8_t B = (uint8_t)(b < 0 ? 0 : (b > 255 ? 255 : b));
-
-                uint32_t rx, ry;
-                if (cam_idx == 0) {
-                    // Rear: 90 deg CW
-                    rx = height - 1 - y;
-                    ry = x;
-                } else {
-                    // Front: 270 deg CW + horizontal mirror (selfie mirror)
-                    rx = y;
-                    ry = width - 1 - x;
-                }
-                size_t off = ((size_t)ry * rw + rx) * 4;
-                dst[off + 0] = B;
-                dst[off + 1] = G;
-                dst[off + 2] = R;
-                dst[off + 3] = 255;
-            }
-        }
+        bgra_out.resize((size_t)height * width * 4);
+        convert_nv21_to_bgra(p, stride, width, height, cam_idx, bgra_out.data());
 
         hybris_gralloc_unlock(handles[idx]);
         return true;
@@ -701,7 +722,7 @@ int main() {
             cairo_translate(cr, dst_x, dst_y);
             cairo_scale(cr, scale, scale);
             cairo_set_source_surface(cr, fsurf, 0, 0);
-            cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
+            cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_FAST);
             cairo_paint(cr);
             cairo_restore(cr);
             cairo_surface_destroy(fsurf);
