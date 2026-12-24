@@ -42,6 +42,7 @@ write_line_app celluloid "$icon_mvi Celluloid" "celluloid"
 write_line_app chatty "$icon_msg Chatty" "chatty"
 ([ -z "$WAYLAND_DISPLAY" ] && command -v clipmenu >/dev/null) && \
 	write_line_app clipmenu "$icon_bok Clipmenu" "clipmenu"
+write_line_app camera-app "$icon_img Camera" "/usr/local/bin/camera-app"
 write_line_app cmus "$icon_mus Cmus" "sxmo_terminal.sh cmus"
 write_line_app com.github.geigi.cozy "$icon_mus Cozy" "com.github.geigi.cozy"
 write_line_app cpupower-gui "$icon_cfg Cpupower-gui" "cpupower-gui"
