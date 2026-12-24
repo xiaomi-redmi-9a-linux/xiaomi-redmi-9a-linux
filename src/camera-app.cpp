@@ -427,9 +427,9 @@ struct CameraSession {
 
         static void *vt1[8], *vt2[8], *vt3[8], *vt4[8];
         static FakeFunc fn1, fn2, fn3, fn4;
-        static char cam_name_buf[32];
+        char cam_name_buf[32];
         snprintf(cam_name_buf, sizeof(cam_name_buf), "device@3.5/internal/%d", idx);
-        static hidl_string cam_name{cam_name_buf, (uint32_t)strlen(cam_name_buf), false};
+        hidl_string cam_name{cam_name_buf, (uint32_t)strlen(cam_name_buf), false};
 
         init_fn(&fn1, vt1, (void *)cb_get_dev);
         ReturnBase ret{};
@@ -556,6 +556,7 @@ struct CameraSession {
                 : : "r"(&rc), "r"(g_session), "r"(g_sessClose) : "x0", "x8", "memory", "cc");
             g_session = nullptr;
             g_sess35 = nullptr;
+            usleep(100000);
         }
         for (int i = 0; i < kBufCount; i++) {
             if (handles[i]) {
@@ -648,10 +649,11 @@ int main() {
     XShmSegmentInfo shminfo{};
     XImage *ximg = XShmCreateImage(dpy, DefaultVisual(dpy, screen), DefaultDepth(dpy, screen),
                                    ZPixmap, nullptr, &shminfo, (unsigned)win_w, (unsigned)win_h);
-    shminfo.shmid = shmget(IPC_PRIVATE, (size_t)ximg->bytes_per_line * win_h, IPC_CREAT | 0600);
+    shminfo.shmid = shmget(IPC_PRIVATE, (size_t)ximg->bytes_per_line * win_h, IPC_CREAT | 0666);
     shminfo.shmaddr = ximg->data = (char *)shmat(shminfo.shmid, nullptr, 0);
     shminfo.readOnly = False;
     XShmAttach(dpy, &shminfo);
+    XSync(dpy, False);
     shmctl(shminfo.shmid, IPC_RMID, nullptr);
 
     GC gc = XCreateGC(dpy, win, 0, nullptr);
@@ -680,6 +682,28 @@ int main() {
             XNextEvent(dpy, &ev);
             if (ev.type == ClientMessage && (Atom)ev.xclient.data.l[0] == wm_delete) {
                 running = false;
+            } else if (ev.type == ConfigureNotify &&
+                       (ev.xconfigure.width != win_w || ev.xconfigure.height != win_h) &&
+                       ev.xconfigure.width > 100 && ev.xconfigure.height > 100) {
+                win_w = ev.xconfigure.width;
+                win_h = ev.xconfigure.height;
+                cairo_destroy(cr);
+                cairo_surface_destroy(csurf);
+                XShmDetach(dpy, &shminfo);
+                XSync(dpy, False);
+                shmdt(shminfo.shmaddr);
+                XDestroyImage(ximg);
+                ximg = XShmCreateImage(dpy, DefaultVisual(dpy, screen), DefaultDepth(dpy, screen),
+                                       ZPixmap, nullptr, &shminfo, (unsigned)win_w, (unsigned)win_h);
+                shminfo.shmid = shmget(IPC_PRIVATE, (size_t)ximg->bytes_per_line * win_h, IPC_CREAT | 0666);
+                shminfo.shmaddr = ximg->data = (char *)shmat(shminfo.shmid, nullptr, 0);
+                shminfo.readOnly = False;
+                XShmAttach(dpy, &shminfo);
+                XSync(dpy, False);
+                shmctl(shminfo.shmid, IPC_RMID, nullptr);
+                csurf = cairo_image_surface_create_for_data(
+                    (unsigned char *)ximg->data, CAIRO_FORMAT_RGB24, win_w, win_h, ximg->bytes_per_line);
+                cr = cairo_create(csurf);
             } else if (ev.type == KeyPress) {
                 KeySym ks = XLookupKeysym(&ev.xkey, 0);
                 if (ks == XK_Escape || ks == XK_q || ks == XK_Q) running = false;
