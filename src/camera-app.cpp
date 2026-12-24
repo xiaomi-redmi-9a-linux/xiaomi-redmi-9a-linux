@@ -2,7 +2,9 @@
 #include <X11/Xutil.h>
 #include <X11/extensions/XShm.h>
 #include <X11/keysym.h>
+#include <algorithm>
 #include <cairo/cairo.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <linux/input.h>
 #include <png.h>
@@ -275,18 +277,22 @@ static uint32_t g_cfg_status = 999;
 static int32_t g_hal_fmt = 0x23;
 static uint64_t g_hal_usage = 0x20033;
 
-static void set_meta_u8(uint32_t tag, uint8_t val) {
+static void set_meta_arr(uint32_t tag, const void *data, size_t count, size_t elem_size) {
     if (!g_settings_buf || !g_find_meta || !g_update_meta) return;
     camera_metadata_entry_t e{};
-    if (g_find_meta(g_settings_buf, tag, &e) == 0) {
-        g_update_meta(g_settings_buf, e.index, &val, 1, nullptr);
+    if (g_find_meta(g_settings_buf, tag, &e) == 0 && e.count == count) {
+        g_update_meta(g_settings_buf, e.index, data, count, nullptr);
     } else if (g_alloc_meta && g_append_meta && g_add_meta && g_get_meta_size) {
         size_t ec = g_get_meta_entry_count(g_settings_buf) + 8;
-        size_t dc = g_get_meta_data_count(g_settings_buf) + 128;
+        size_t dc = g_get_meta_data_count(g_settings_buf) + count * elem_size + 128;
         void *nb = g_alloc_meta(ec, dc);
         if (nb) {
             g_append_meta(nb, g_settings_buf);
-            g_add_meta(nb, tag, &val, 1);
+            if (g_find_meta(nb, tag, &e) == 0) {
+                g_update_meta(nb, e.index, data, count, nullptr);
+            } else {
+                g_add_meta(nb, tag, data, count);
+            }
             size_t nsz = g_get_meta_size(nb);
             delete[] g_settings_buf;
             g_settings_buf = new uint8_t[nsz];
@@ -295,6 +301,18 @@ static void set_meta_u8(uint32_t tag, uint8_t val) {
             free(nb);
         }
     }
+}
+
+static void set_meta_u8(uint32_t tag, uint8_t val) {
+    set_meta_arr(tag, &val, 1, 1);
+}
+
+static void set_meta_i32(uint32_t tag, int32_t val) {
+    set_meta_arr(tag, &val, 1, 4);
+}
+
+static void set_meta_i32_5(uint32_t tag, const int32_t vals[5]) {
+    set_meta_arr(tag, vals, 5, 4);
 }
 
 static void inc_strong_obj(void *obj) {
@@ -664,6 +682,59 @@ static bool save_png_bgra(const char *path, const uint8_t *bgra, uint32_t w, uin
     return true;
 }
 
+static bool load_png_bgra(const char *path, std::vector<uint8_t> &bgra, uint32_t &w, uint32_t &h) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return false;
+    png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+    png_infop info = png ? png_create_info_struct(png) : nullptr;
+    if (!png || !info || setjmp(png_jmpbuf(png))) {
+        if (png) png_destroy_read_struct(&png, &info, nullptr);
+        fclose(fp);
+        return false;
+    }
+    png_init_io(png, fp);
+    png_read_info(png, info);
+    w = png_get_image_width(png, info);
+    h = png_get_image_height(png, info);
+    png_byte ct = png_get_color_type(png, info);
+    png_byte bd = png_get_bit_depth(png, info);
+    if (bd == 16) png_set_strip_16(png);
+    if (ct == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(png);
+    if (ct == PNG_COLOR_TYPE_GRAY && bd < 8) png_set_expand_gray_1_2_4_to_8(png);
+    if (ct == PNG_COLOR_TYPE_GRAY || ct == PNG_COLOR_TYPE_GRAY_ALPHA) png_set_gray_to_rgb(png);
+    if (png_get_valid(png, info, PNG_INFO_tRNS)) png_set_tRNS_to_alpha(png);
+    if (ct == PNG_COLOR_TYPE_RGB || ct == PNG_COLOR_TYPE_GRAY || ct == PNG_COLOR_TYPE_PALETTE)
+        png_set_filler(png, 0xFF, PNG_FILLER_AFTER);
+    png_set_bgr(png);
+    png_read_update_info(png, info);
+    bgra.resize((size_t)w * h * 4);
+    std::vector<png_bytep> rows(h);
+    for (uint32_t y = 0; y < h; y++) rows[y] = bgra.data() + (size_t)y * w * 4;
+    png_read_image(png, rows.data());
+    png_destroy_read_struct(&png, &info, nullptr);
+    fclose(fp);
+    return true;
+}
+
+static std::vector<std::string> list_photos() {
+    const char *home = getenv("HOME");
+    if (!home || !*home) home = "/home/user";
+    std::string dir = std::string(home) + "/Pictures";
+    std::vector<std::string> out;
+    DIR *d = opendir(dir.c_str());
+    if (!d) return out;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != nullptr) {
+        std::string n = ent->d_name;
+        if (n.size() > 4 && n.compare(n.size() - 4, 4, ".png") == 0) {
+            out.push_back(dir + "/" + n);
+        }
+    }
+    closedir(d);
+    std::sort(out.begin(), out.end(), std::greater<std::string>());
+    return out;
+}
+
 static std::string make_photo_path(std::string &short_name) {
     const char *home = getenv("HOME");
     if (!home || !*home) home = "/home/user";
@@ -822,8 +893,21 @@ int main() {
     std::vector<uint8_t> thumb_bgra;
     uint32_t thumb_w = 0, thumb_h = 0;
     std::string last_photo_name;
+    std::vector<std::string> gallery_files;
+    int gallery_idx = 0;
     bool viewing_photo = false;
-    bool flash_on = false;
+
+    // Camera feature states
+    int flash_mode = 0; // 0=OFF, 1=FLASH (on shot), 2=TORCH
+    int timer_sec = 0;  // 0, 3, 10
+    int timer_rem = 0;
+    time_t timer_last_tick = 0;
+    bool show_grid = false;
+    int scene_mode = 0; // 0=AUTO, 1=HDR(18), 2=NIGHT(6)
+    int ev_comp = 0;    // -4..+4 (step 0.5 EV)
+    int awb_idx = 0;    // 0=Auto(1), 1=Day(5), 2=Cloud(6), 3=Fluo(3), 4=Tung(2)
+    bool hd_mode = false; // false=640x480, true=1280x720
+
     double zoom_factor = 1.0;
     int focus_x = 0, focus_y = 0, focus_frames = 0;
     int af_trigger_pending = 0;
@@ -832,6 +916,36 @@ int main() {
     int toast_frames = 0;
     int flash_frames = 0;
     bool running = true;
+
+    auto apply_all_settings = [&]() {
+        if (cur_cam == 0) {
+            set_meta_u8(0x10007, 4); // AF CONTINUOUS_PICTURE
+        }
+        set_meta_i32(0x10001, ev_comp); // AE_EXPOSURE_COMPENSATION
+        const uint8_t awb_vals[5] = {1, 5, 6, 3, 2};
+        set_meta_u8(0x1000b, awb_vals[awb_idx]); // AWB_MODE
+        if (scene_mode == 0) {
+            set_meta_u8(0x1000f, 1); // CONTROL_MODE = AUTO
+            set_meta_u8(0x10010, 0); // SCENE_MODE = DISABLED
+        } else {
+            set_meta_u8(0x1000f, 2); // CONTROL_MODE = USE_SCENE_MODE
+            set_meta_u8(0x10010, scene_mode == 1 ? 18 : 6); // HDR / NIGHT
+        }
+    };
+
+    auto load_gallery_item = [&](int idx) {
+        if (gallery_files.empty()) {
+            viewing_photo = false;
+            return;
+        }
+        if (idx < 0) idx = (int)gallery_files.size() - 1;
+        if (idx >= (int)gallery_files.size()) idx = 0;
+        gallery_idx = idx;
+        if (load_png_bgra(gallery_files[gallery_idx].c_str(), thumb_bgra, thumb_w, thumb_h)) {
+            size_t sl = gallery_files[gallery_idx].rfind('/');
+            last_photo_name = (sl != std::string::npos) ? gallery_files[gallery_idx].substr(sl + 1) : gallery_files[gallery_idx];
+        }
+    };
 
     while (running) {
         bool do_capture = false;
@@ -867,62 +981,142 @@ int main() {
             } else if (ev.type == KeyPress) {
                 KeySym ks = XLookupKeysym(&ev.xkey, 0);
                 if (viewing_photo) {
-                    if (ks == XK_Escape || ks == XK_space || ks == XK_Return || ks == XK_q || ks == XK_Q) {
-                        viewing_photo = false;
-                    }
+                    if (ks == XK_Escape || ks == XK_q || ks == XK_Q) viewing_photo = false;
+                    else if (ks == XK_Left) load_gallery_item(gallery_idx - 1);
+                    else if (ks == XK_Right) load_gallery_item(gallery_idx + 1);
                 } else {
                     if (ks == XK_Escape || ks == XK_q || ks == XK_Q) running = false;
-                    else if (ks == XK_space || ks == XK_Return) do_capture = true;
-                    else if (ks == XK_c || ks == XK_C) do_flip = true;
+                    else if (ks == XK_space || ks == XK_Return) {
+                        if (timer_sec > 0 && timer_rem == 0) {
+                            timer_rem = timer_sec;
+                            timer_last_tick = time(nullptr);
+                        } else {
+                            do_capture = true;
+                        }
+                    } else if (ks == XK_c || ks == XK_C) do_flip = true;
+                    else if (ks == XK_g || ks == XK_G) show_grid = !show_grid;
                     else if (ks == XK_f || ks == XK_F) {
                         if (cur_cam == 0) {
-                            flash_on = !flash_on;
-                            set_torch_led(flash_on);
-                            toast_msg = flash_on ? "Flash: On" : "Flash: Off";
+                            flash_mode = (flash_mode + 1) % 3;
+                            set_torch_led(flash_mode == 2);
+                            const char *fn[3] = {"Flash: Off", "Flash: On Shot", "Flash: Torch"};
+                            toast_msg = fn[flash_mode];
                             toast_frames = 25;
                         }
                     } else if (ks == XK_plus || ks == XK_equal) {
-                        zoom_factor = (zoom_factor < 1.5) ? 2.0 : 4.0;
+                        zoom_factor = std::min(6.0, zoom_factor + 0.5);
                     } else if (ks == XK_minus) {
-                        zoom_factor = (zoom_factor > 2.5) ? 2.0 : 1.0;
+                        zoom_factor = std::max(1.0, zoom_factor - 0.5);
                     }
                 }
             } else if (ev.type == ButtonPress && ev.xbutton.button == Button1) {
                 int bx = ev.xbutton.x, by = ev.xbutton.y;
                 if (viewing_photo) {
-                    viewing_photo = false;
+                    int bar_y = win_h - 110;
+                    if (by >= bar_y) {
+                        if (bx < win_w / 4) {
+                            load_gallery_item(gallery_idx - 1);
+                        } else if (bx < win_w / 2) {
+                            load_gallery_item(gallery_idx + 1);
+                        } else if (bx < (win_w * 3) / 4) {
+                            if (!gallery_files.empty()) {
+                                unlink(gallery_files[gallery_idx].c_str());
+                                gallery_files.erase(gallery_files.begin() + gallery_idx);
+                                load_gallery_item(gallery_idx);
+                            }
+                        } else {
+                            viewing_photo = false;
+                        }
+                    } else {
+                        viewing_photo = false;
+                    }
                 } else {
+                    int top_h = 84;
+                    int sub_h = 54;
                     int bar_h = 220;
                     int bar_y = win_h - bar_h;
                     int cy = bar_y + bar_h / 2;
                     int cx_thumb = 130;
                     int cx_shutter = win_w / 2;
                     int cx_flip = win_w - 130;
-                    // Top-right close button
-                    if (bx >= win_w - 110 && by <= 110) {
-                        running = false;
-                    // Top bar Flash button (left of close button)
-                    } else if (cur_cam == 0 && bx >= win_w - 220 && bx < win_w - 110 && by <= 100) {
-                        flash_on = !flash_on;
-                        set_torch_led(flash_on);
-                        toast_msg = flash_on ? "Flash: On" : "Flash: Off";
-                        toast_frames = 25;
+                    // Top bar: Close (X), Flash, Timer, Grid, Scene
+                    if (by <= top_h) {
+                        if (bx >= win_w - 90) {
+                            running = false;
+                        } else if (cur_cam == 0 && bx >= win_w - 180 && bx < win_w - 90) {
+                            flash_mode = (flash_mode + 1) % 3;
+                            set_torch_led(flash_mode == 2);
+                            const char *fn[3] = {"Flash: Off", "Flash: On Shot", "Flash: Torch"};
+                            toast_msg = fn[flash_mode];
+                            toast_frames = 25;
+                        } else if (bx >= win_w - 270 && bx < win_w - 180) {
+                            timer_sec = (timer_sec == 0) ? 3 : (timer_sec == 3 ? 10 : 0);
+                            toast_msg = timer_sec == 0 ? "Timer: Off" : (timer_sec == 3 ? "Timer: 3s" : "Timer: 10s");
+                            toast_frames = 25;
+                        } else if (bx >= win_w - 360 && bx < win_w - 270) {
+                            show_grid = !show_grid;
+                        } else if (bx >= win_w - 450 && bx < win_w - 360) {
+                            scene_mode = (scene_mode + 1) % 3;
+                            apply_all_settings();
+                            const char *sn[3] = {"Scene: Auto", "Scene: HDR", "Scene: Night"};
+                            toast_msg = sn[scene_mode];
+                            toast_frames = 25;
+                        }
+                    // Secondary quick bar: EV-, EV+, AWB, RES
+                    } else if (by > top_h && by <= top_h + sub_h) {
+                        if (bx < 120) {
+                            ev_comp = std::max(-4, ev_comp - 1);
+                            apply_all_settings();
+                        } else if (bx < 240) {
+                            ev_comp = std::min(4, ev_comp + 1);
+                            apply_all_settings();
+                        } else if (bx < 460) {
+                            awb_idx = (awb_idx + 1) % 5;
+                            apply_all_settings();
+                        } else {
+                            hd_mode = !hd_mode;
+                            cam.open(cur_cam, hd_mode ? 1280 : 640, hd_mode ? 720 : 480);
+                            apply_all_settings();
+                            toast_msg = hd_mode ? "Resolution: HD 720p" : "Resolution: VGA 480p";
+                            toast_frames = 25;
+                        }
                     // Zoom pills just above bottom bar
                     } else if (by >= bar_y - 60 && by < bar_y) {
                         int z_x0 = win_w / 2 - 120;
                         if (bx >= z_x0 && bx < z_x0 + 80) zoom_factor = 1.0;
                         else if (bx >= z_x0 + 80 && bx < z_x0 + 160) zoom_factor = 2.0;
                         else if (bx >= z_x0 + 160 && bx < z_x0 + 240) zoom_factor = 4.0;
-                    } else if (!thumb_bgra.empty() && std::hypot(bx - cx_thumb, by - cy) <= 55) {
-                        viewing_photo = true;
+                    } else if (std::hypot(bx - cx_thumb, by - cy) <= 55) {
+                        gallery_files = list_photos();
+                        if (!gallery_files.empty()) {
+                            load_gallery_item(0);
+                            viewing_photo = true;
+                        }
                     } else if (std::hypot(bx - cx_shutter, by - cy) <= 72) {
-                        do_capture = true;
+                        if (timer_sec > 0 && timer_rem == 0) {
+                            timer_rem = timer_sec;
+                            timer_last_tick = time(nullptr);
+                        } else {
+                            do_capture = true;
+                        }
                     } else if (std::hypot(bx - cx_flip, by - cy) <= 60) {
                         do_flip = true;
-                    } else if (cur_cam == 0 && by > 84 && by < bar_y - 60 && !pinch.pinching) {
+                    } else if (cur_cam == 0 && by > top_h + sub_h && by < bar_y - 60 && !pinch.pinching) {
                         focus_x = bx;
                         focus_y = by;
                         focus_frames = 35;
+                        // Map screen tap -> activeArraySize (4208x3120, rotated 90 deg CW in portrait)
+                        double nx = std::max(0.0, std::min(1.0, (double)bx / win_w));
+                        double ny = std::max(0.0, std::min(1.0, (double)(by - (top_h + sub_h)) / (bar_y - 60 - (top_h + sub_h))));
+                        int32_t sx = (int32_t)(ny * 4208.0);
+                        int32_t sy = (int32_t)((1.0 - nx) * 3120.0);
+                        int32_t box = 320;
+                        int32_t reg[5] = {
+                            std::max(0, sx - box), std::max(0, sy - box),
+                            std::min(4208, sx + box), std::min(3120, sy + box), 1000
+                        };
+                        set_meta_i32_5(0x10008, reg); // ANDROID_CONTROL_AF_REGIONS
+                        set_meta_i32_5(0x10004, reg); // ANDROID_CONTROL_AE_REGIONS
                         af_trigger_pending = 1;
                     }
                 }
@@ -942,11 +1136,12 @@ int main() {
             cairo_set_source_rgb(cr, 0.02, 0.02, 0.03);
             cairo_paint(cr);
             int top_h = 84;
-            double scale = std::min((double)win_w / thumb_w, (double)(win_h - top_h - 100) / thumb_h);
+            int bar_y = win_h - 110;
+            double scale = std::min((double)win_w / thumb_w, (double)(bar_y - top_h) / thumb_h);
             int dst_w = (int)(thumb_w * scale);
             int dst_h = (int)(thumb_h * scale);
             int dst_x = (win_w - dst_w) / 2;
-            int dst_y = top_h + ((win_h - top_h - 100) - dst_h) / 2;
+            int dst_y = top_h + ((bar_y - top_h) - dst_h) / 2;
             cairo_surface_t *psurf = cairo_image_surface_create_for_data(
                 thumb_bgra.data(), CAIRO_FORMAT_RGB24, (int)thumb_w, (int)thumb_h, (int)(thumb_w * 4));
             cairo_save(cr);
@@ -959,15 +1154,27 @@ int main() {
             cairo_surface_destroy(psurf);
 
             cairo_select_font_face(cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-            cairo_set_font_size(cr, 22);
-            cairo_set_source_rgb(cr, 0.95, 0.95, 0.97);
-            cairo_move_to(cr, 28, 52);
-            cairo_show_text(cr, last_photo_name.c_str());
-
-            cairo_set_source_rgb(cr, 0.75, 0.75, 0.8);
             cairo_set_font_size(cr, 20);
-            cairo_move_to(cr, (win_w - 240) / 2, win_h - 42);
-            cairo_show_text(cr, "Tap anywhere to return");
+            cairo_set_source_rgb(cr, 0.95, 0.95, 0.97);
+            cairo_move_to(cr, 24, 52);
+            char hdr[160];
+            snprintf(hdr, sizeof(hdr), "%s (%d/%zu)", last_photo_name.c_str(), gallery_idx + 1, gallery_files.size());
+            cairo_show_text(cr, hdr);
+
+            cairo_set_source_rgba(cr, 0.08, 0.08, 0.1, 0.95);
+            cairo_rectangle(cr, 0, bar_y, win_w, 110);
+            cairo_fill(cr);
+            const char *gbtns[4] = {"< Prev", "Next >", "Delete", "Back"};
+            for (int gi = 0; gi < 4; gi++) {
+                int gx = gi * (win_w / 4) + 12;
+                int gw = (win_w / 4) - 24;
+                cairo_set_source_rgb(cr, gi == 2 ? 0.55 : 0.2, gi == 2 ? 0.18 : 0.2, gi == 2 ? 0.18 : 0.24);
+                cairo_rectangle(cr, gx, bar_y + 22, gw, 64);
+                cairo_fill(cr);
+                cairo_set_source_rgb(cr, 0.95, 0.95, 0.97);
+                cairo_move_to(cr, gx + 24, bar_y + 62);
+                cairo_show_text(cr, gbtns[gi]);
+            }
 
             XShmPutImage(dpy, win, gc, ximg, 0, 0, 0, 0, (unsigned)win_w, (unsigned)win_h, False);
             XFlush(dpy);
@@ -975,14 +1182,24 @@ int main() {
             continue;
         }
 
+        if (timer_rem > 0) {
+            time_t now = time(nullptr);
+            if (now > timer_last_tick) {
+                timer_last_tick = now;
+                timer_rem--;
+                if (timer_rem == 0) do_capture = true;
+            }
+        }
+
         if (do_flip) {
-            if (flash_on) {
-                flash_on = false;
+            if (flash_mode != 0) {
+                flash_mode = 0;
                 set_torch_led(false);
             }
             cur_cam = 1 - cur_cam;
             zoom_factor = 1.0;
-            cam.open(cur_cam, 640, 480);
+            cam.open(cur_cam, hd_mode ? 1280 : 640, hd_mode ? 720 : 480);
+            apply_all_settings();
             toast_msg = (cur_cam == 0) ? "Rear Camera" : "Front Camera";
             toast_frames = 25;
         }
@@ -1019,6 +1236,21 @@ int main() {
             }
 
             if (do_capture) {
+                if (cur_cam == 0 && flash_mode == 1) {
+                    set_torch_led(true);
+                    usleep(120000);
+                    cam.capture_frame_bgra(frame_bgra);
+                    if (zoom_factor > 1.01) {
+                        uint32_t ox = (fw - disp_w) / 2;
+                        uint32_t oy = (fh - disp_h) / 2;
+                        for (uint32_t y = 0; y < disp_h; y++) {
+                            memcpy(zoomed_bgra.data() + (size_t)y * disp_w * 4,
+                                   frame_bgra.data() + ((size_t)(oy + y) * fw + ox) * 4,
+                                   (size_t)disp_w * 4);
+                        }
+                    }
+                    set_torch_led(false);
+                }
                 std::string short_name;
                 std::string full_path = make_photo_path(short_name);
                 if (save_png_bgra(full_path.c_str(), disp_ptr, disp_w, disp_h)) {
@@ -1039,13 +1271,14 @@ int main() {
 
             // Draw scaled viewfinder into top/center area (above bottom bar)
             int top_h = 84;
+            int sub_h = 54;
             int bar_h = 220;
-            int avail_h = win_h - top_h - bar_h;
+            int avail_h = win_h - (top_h + sub_h) - bar_h;
             double scale = std::min((double)win_w / disp_w, (double)avail_h / disp_h);
             int dst_w = (int)(disp_w * scale);
             int dst_h = (int)(disp_h * scale);
             int dst_x = (win_w - dst_w) / 2;
-            int dst_y = top_h + (avail_h - dst_h) / 2;
+            int dst_y = top_h + sub_h + (avail_h - dst_h) / 2;
 
             cairo_surface_t *fsurf = cairo_image_surface_create_for_data(
                 (unsigned char *)disp_ptr, CAIRO_FORMAT_RGB24, (int)disp_w, (int)disp_h, (int)(disp_w * 4));
@@ -1057,6 +1290,28 @@ int main() {
             cairo_paint(cr);
             cairo_restore(cr);
             cairo_surface_destroy(fsurf);
+
+            if (show_grid) {
+                cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.32);
+                cairo_set_line_width(cr, 1.5);
+                for (int gi = 1; gi <= 2; gi++) {
+                    double gx = dst_x + dst_w * (gi / 3.0);
+                    double gy = dst_y + dst_h * (gi / 3.0);
+                    cairo_move_to(cr, gx, dst_y); cairo_line_to(cr, gx, dst_y + dst_h);
+                    cairo_move_to(cr, dst_x, gy); cairo_line_to(cr, dst_x + dst_w, gy);
+                }
+                cairo_stroke(cr);
+            }
+
+            if (timer_rem > 0) {
+                char tbuf[8];
+                snprintf(tbuf, sizeof(tbuf), "%d", timer_rem);
+                cairo_select_font_face(cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+                cairo_set_font_size(cr, 120);
+                cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.9);
+                cairo_move_to(cr, win_w / 2 - 36, dst_y + dst_h / 2 + 40);
+                cairo_show_text(cr, tbuf);
+            }
 
             if (flash_frames > 0) {
                 cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.65);
@@ -1076,36 +1331,61 @@ int main() {
             }
 
             // Top bar
-            cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.7);
+            cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.8);
             cairo_rectangle(cr, 0, 0, win_w, top_h);
             cairo_fill(cr);
 
             cairo_select_font_face(cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-            cairo_set_font_size(cr, 26);
+            cairo_set_font_size(cr, 24);
             cairo_set_source_rgb(cr, 0.95, 0.95, 0.97);
-            cairo_move_to(cr, 28, 52);
-            cairo_show_text(cr, cur_cam == 0 ? "Rear Camera (13MP)" : "Front Camera (5MP)");
+            cairo_move_to(cr, 20, 50);
+            cairo_show_text(cr, cur_cam == 0 ? "Rear 13MP" : "Front 5MP");
 
-            // Flash button (rear camera only, left of close button)
-            if (cur_cam == 0) {
-                cairo_set_source_rgba(cr, flash_on ? 0.95 : 0.25, flash_on ? 0.78 : 0.25, flash_on ? 0.15 : 0.28, 0.9);
-                cairo_arc(cr, win_w - 135, 42, 26, 0, 2 * M_PI);
+            // Top bar pills: Scene (win_w-450), Grid (win_w-360), Timer (win_w-270), Flash (win_w-180), Close (win_w-90)
+            auto draw_top_pill = [&](int cx, const char *lbl, bool lit) {
+                cairo_set_source_rgba(cr, lit ? 0.95 : 0.22, lit ? 0.78 : 0.22, lit ? 0.15 : 0.25, 0.9);
+                cairo_arc(cr, cx, 42, 26, 0, 2 * M_PI);
                 cairo_fill(cr);
-                cairo_set_source_rgb(cr, flash_on ? 0.05 : 1.0, flash_on ? 0.05 : 1.0, flash_on ? 0.05 : 1.0);
-                cairo_set_font_size(cr, 16);
-                cairo_move_to(cr, win_w - 151, 48);
-                cairo_show_text(cr, flash_on ? "ON" : "FL");
+                cairo_set_source_rgb(cr, lit ? 0.05 : 0.95, lit ? 0.05 : 0.95, lit ? 0.05 : 0.95);
+                cairo_set_font_size(cr, 14);
+                cairo_move_to(cr, cx - (int)strlen(lbl) * 4 - 2, 47);
+                cairo_show_text(cr, lbl);
+            };
+            const char *slabels[3] = {"AUTO", "HDR", "NGT"};
+            draw_top_pill(win_w - 405, slabels[scene_mode], scene_mode != 0);
+            draw_top_pill(win_w - 315, "GRID", show_grid);
+            const char *tlabels[3] = {"TMR", "3s", "10s"};
+            draw_top_pill(win_w - 225, tlabels[timer_sec == 0 ? 0 : (timer_sec == 3 ? 1 : 2)], timer_sec != 0);
+            if (cur_cam == 0) {
+                const char *flabels[3] = {"OFF", "FL", "TOR"};
+                draw_top_pill(win_w - 135, flabels[flash_mode], flash_mode != 0);
             }
 
             // Close button (top-right)
             cairo_set_source_rgba(cr, 0.25, 0.25, 0.28, 0.85);
-            cairo_arc(cr, win_w - 50, 42, 26, 0, 2 * M_PI);
+            cairo_arc(cr, win_w - 45, 42, 26, 0, 2 * M_PI);
             cairo_fill(cr);
             cairo_set_source_rgb(cr, 1, 1, 1);
             cairo_set_line_width(cr, 3.0);
-            cairo_move_to(cr, win_w - 60, 32); cairo_line_to(cr, win_w - 40, 52);
-            cairo_move_to(cr, win_w - 40, 32); cairo_line_to(cr, win_w - 60, 52);
+            cairo_move_to(cr, win_w - 55, 32); cairo_line_to(cr, win_w - 35, 52);
+            cairo_move_to(cr, win_w - 35, 32); cairo_line_to(cr, win_w - 55, 52);
             cairo_stroke(cr);
+
+            // Secondary quick bar: EV- / EV+ / AWB / RES
+            cairo_set_source_rgba(cr, 0.06, 0.06, 0.08, 0.85);
+            cairo_rectangle(cr, 0, top_h, win_w, sub_h);
+            cairo_fill(cr);
+            cairo_set_font_size(cr, 17);
+            cairo_set_source_rgb(cr, 0.9, 0.9, 0.95);
+            char evbuf[32];
+            snprintf(evbuf, sizeof(evbuf), "EV-   %+.1f   EV+", ev_comp * 0.5);
+            cairo_move_to(cr, 24, top_h + 34);
+            cairo_show_text(cr, evbuf);
+            const char *awb_names[5] = {"AWB:Auto", "AWB:Day", "AWB:Cloud", "AWB:Fluo", "AWB:Tung"};
+            cairo_move_to(cr, 260, top_h + 34);
+            cairo_show_text(cr, awb_names[awb_idx]);
+            cairo_move_to(cr, 500, top_h + 34);
+            cairo_show_text(cr, hd_mode ? "RES:720p" : "RES:480p");
 
             // Zoom pills (1x / 2x / 4x) just above bottom bar
             {
