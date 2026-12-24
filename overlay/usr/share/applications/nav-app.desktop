@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Navigation
+Comment=Offline-cached OSM map and GPS turn-by-turn navigation
+Exec=/usr/local/bin/nav-app
+Type=Application
+Terminal=false
+Categories=Utility;Geography;Maps;

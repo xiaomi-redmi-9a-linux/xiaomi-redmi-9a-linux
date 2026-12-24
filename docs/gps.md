@@ -106,3 +106,19 @@ Staged from `Redmi9A-Stock-Android-10/vendor/`:
   - `gps-test --seconds 10` — Connects to `IGnss/default` via `libhybris`, starts GNSS tracking, and prints live `[STATUS]`, `[CAPS]`, `[SV]`, `[FIX]`, and 1 Hz NMEA sentences (`$GNGGA`, `$GPGSA`, `$GLGSA`, `$BDGSA`, `$GAGSA`, `$GPGSV`, `$GNRMC`, `$GNVTG`).
   - `gnss-bridge --pty /dev/ttyGNSS --quiet` — Streams standard NMEA-0183 sentences to a PTY symlink (`/dev/ttyGNSS`) for `gpsd`, `geoclue`, or navigation apps.
 - **DPMS note:** Ensure the display is unblanked (`DISPLAY=:0 xset dpms force on`) while GNSS is active, as `wmt_dev.c` puts SDIO into deep sleep on framebuffer blanking.
+
+### 5.5 Outdoor Fix Verification
+Verified outdoors via `gpspipe -r` through `gpsd` (`3.27.3`) on `/dev/ttyGNSS`:
+- **3D Fix:** `$GNGGA` quality `1`, `$GNRMC` status `A`, `$GPGSA`/`$GLGSA` mode `3`.
+- **Satellites:** 7 used (`4` GPS + `3` GLONASS, `15` in view), `HDOP 1.35`, `PDOP 1.65`, `VDOP 0.95`, horizontal accuracy `3.8 m` (`$GNACCURACY`).
+
+### 5.6 Touch Navigation App (`nav-app`)
+- **Source:** [src/nav-app.cpp](../src/nav-app.cpp) -> `/usr/local/bin/nav-app`
+- **Desktop Entry:** [overlay/usr/share/applications/nav-app.desktop](../overlay/usr/share/applications/nav-app.desktop) (Sxmo menu: **Navigation**)
+- **Build:** `g++ -O2 src/nav-app.cpp -lX11 -lXext -lcairo -lpthread -lm -o nav-app`
+- **Architecture & Features:**
+  - **Zero-Copy X11 Rendering:** Uses `XShmCreateImage` + `XShmPutImage` with a Cairo `RGB24` backbuffer and unified `UiLayout` rectangles (`compute_layout`) for exact draw/touch alignment and `24 px` touch-drag slop.
+  - **Live `gpsd` Telemetry:** Connects to `127.0.0.1:2947` (`?WATCH={"enable":true,"json":true}`) with `400 ms` `SO_RCVTIMEO` and immediate `shutdown()` on exit so **`X`** closes the window and process instantaneously.
+  - **Offline-Cached OSM Map:** 4 async tile-loader threads fetch `256×256` OpenStreetMap PNG tiles into `~/.cache/nav-app/tiles/{z}/{x}/{y}.png` with a 160-tile RAM LRU cache and upscaled parent-tile placeholders while loading.
+  - **Built-in Touch Search & Autocomplete:** Tapping **Search destination** opens an in-app QWERTY touch keyboard (no `dmenu` X11 grab) with debounced (`350 ms`) Nominatim autocomplete suggestions (up to 5 results biased around the map center).
+  - **OSRM Turn-by-Turn Routing:** Tap a suggestion or long-press (`>= 450 ms`) on the map to fetch a driving route from OSRM (`overview=full&geometries=geojson&steps=true`), rendering the route polyline, destination pin, dark-green turn banner (`distance`, `street`, `ETA`), and **End Route** button.
