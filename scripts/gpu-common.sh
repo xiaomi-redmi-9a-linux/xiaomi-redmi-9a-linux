@@ -257,10 +257,10 @@ gpu_stage_assets() {
 		chmod 755 "$root_dir/usr/local/bin/gpu_fps_benchmark"
 	fi
 
-	# Ensure GL4ES libGL.so* and X11 Vulkan WSI from overlay are not overwritten by libhybris-stage.
-	if [ -e "$repo_dir/overlay/usr/lib/libGL.so.1.2.0" ]; then
-		mkdir -p "$root_dir/usr/lib"
-		cp -a "$repo_dir/overlay/usr/lib/libGL.so"* "$root_dir/usr/lib/"
+	# Stage GL4ES in /usr/lib/gl4es (keep /usr/lib/libGL.so* as hybris-gl for Xorg).
+	if [ -d "$repo_dir/overlay/usr/lib/gl4es" ]; then
+		mkdir -p "$root_dir/usr/lib/gl4es"
+		cp -a "$repo_dir/overlay/usr/lib/gl4es/." "$root_dir/usr/lib/gl4es/"
 	fi
 	if [ -e "$repo_dir/overlay/usr/lib/libvulkan.so.1.2.183" ]; then
 		mkdir -p "$root_dir/usr/lib/libhybris"
