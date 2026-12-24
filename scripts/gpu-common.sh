@@ -275,11 +275,15 @@ gpu_stage_assets() {
 			cp -a "$repo_dir/overlay/usr/lib/libhybris/vulkanplatform_null.so" "$root_dir/usr/lib/libhybris/"
 	fi
 
-	# Ensure vendor VINTF manifest advertises Gralloc mapper@4.0 matching
-	# android.hardware.graphics.mapper@4.0-impl-mediatek.so.
+	# Ensure vendor VINTF manifest advertises Gralloc mapper@2.1 and allocator@2.0
+	# matching 32-bit android.hardware.graphics.mapper@2.0-impl-2.1.so (required by camerahalserver).
 	if [ -f "$root_dir/vendor/etc/vintf/manifest.xml" ]; then
-		sed -i '/android\.hardware\.graphics\.mapper/,/<\/hal>/ s|<version>2\.1</version>|<version>4.0</version>|g; s|@2\.1::IMapper/default|@4.0::IMapper/default|g' \
+		sed -i '/android\.hardware\.graphics\.mapper/,/<\/hal>/ s|<version>4\.0</version>|<version>2.1</version>|g; s|@4\.0::IMapper/default|@2.1::IMapper/default|g' \
 			"$root_dir/vendor/etc/vintf/manifest.xml"
+		if ! grep -q '@2\.0::IAllocator/default' "$root_dir/vendor/etc/vintf/manifest.xml"; then
+			sed -i 's|</manifest>|    <hal format="hidl">\n        <name>android.hardware.graphics.allocator</name>\n        <transport>hwbinder</transport>\n        <version>2.0</version>\n        <interface><name>IAllocator</name><instance>default</instance></interface>\n        <fqname>@2.0::IAllocator/default</fqname>\n    </hal>\n</manifest>|' \
+				"$root_dir/vendor/etc/vintf/manifest.xml"
+		fi
 	fi
 
 	gpu_log "GPU asset staging complete."
