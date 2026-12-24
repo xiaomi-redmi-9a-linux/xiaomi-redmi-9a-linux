@@ -1,0 +1,12 @@
+#!/sbin/openrc-run
+
+name="rd-configstore"
+description="Minimal Android ConfigStore HIDL Service (ISurfaceFlingerConfigs)"
+
+command="/usr/local/bin/rd-configstore-service"
+command_background="yes"
+pidfile="/run/rd-configstore.pid"
+
+depend() {
+	need hwservicemanager
+}

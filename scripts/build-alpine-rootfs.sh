@@ -29,7 +29,7 @@ fi
 # Configuration & Defaults
 OUT_DIR="${OUT_DIR:-${REPO_DIR}/out}"
 IMAGE="${1:-${OUT_IMAGE:-${OUT_DIR}/linux-rootfs.ext4}}"
-IMAGE_SIZE="${IMAGE_SIZE:-5G}"
+IMAGE_SIZE="${IMAGE_SIZE:-14G}"
 IMAGE_LABEL="${IMAGE_LABEL:-alpine-rootfs}"
 ALPINE_VERSION="${ALPINE_VERSION:-3.24.0}"
 ALPINE_MIRROR="${ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/aarch64}"
@@ -137,7 +137,7 @@ for s in bootmisc hostname modules sysctl syslog wpa_supplicant wpa_cli networki
     [ -f "$BUILD_DIR/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "$BUILD_DIR/etc/runlevels/boot/$s"
 done
 
-for s in local dbus bluetooth mtk-bt-bridge mtk-sensor-proxy brightnessctl sshd tinydm hwservicemanager android-omx; do
+for s in local dbus bluetooth mtk-bt-bridge mtk-sensor-proxy brightnessctl sshd tinydm hwservicemanager vndservicemanager rd-configstore android-omx; do
     [ -f "$BUILD_DIR/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "$BUILD_DIR/etc/runlevels/default/$s"
 done
 

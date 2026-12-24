@@ -3,7 +3,7 @@
 # Source this file from a shell script, then call gpu_provision_alpine_packages()
 # or gpu_stage_assets() with the target rootfs directory as the first argument.
 
-GPU_ALPINE_PACKAGES="${GPU_ALPINE_PACKAGES:-xorg-server xf86-video-fbdev xf86-input-libinput mesa-egl mesa-gles mesa-gl mesa-dri-gallium mesa-gbm mesa-utils mesa-demos vulkan-loader vulkan-tools picom}"
+GPU_ALPINE_PACKAGES="${GPU_ALPINE_PACKAGES:-xorg-server xf86-video-fbdev xf86-input-libinput mesa-egl mesa-gles mesa-gl mesa-dri-gallium mesa-gbm mesa-utils mesa-demos vulkan-loader vulkan-tools picom e2fsprogs-extra}"
 GPU_ALPINE_REPO_VERSION="${GPU_ALPINE_REPO_VERSION:-}"
 GPU_STAGE_DIR_NAME="${GPU_STAGE_DIR_NAME:-libhybris-stage}"
 
@@ -255,6 +255,19 @@ gpu_stage_assets() {
 		mkdir -p "$root_dir/usr/local/bin"
 		cp -a "$repo_dir/overlay/usr/local/bin/gpu_fps_benchmark" "$root_dir/usr/local/bin/"
 		chmod 755 "$root_dir/usr/local/bin/gpu_fps_benchmark"
+	fi
+
+	# Ensure GL4ES libGL.so* from overlay is not overwritten by libhybris-stage.
+	if [ -e "$repo_dir/overlay/usr/lib/libGL.so.1.2.0" ]; then
+		mkdir -p "$root_dir/usr/lib"
+		cp -a "$repo_dir/overlay/usr/lib/libGL.so"* "$root_dir/usr/lib/"
+	fi
+
+	# Ensure vendor VINTF manifest advertises Gralloc mapper@4.0 matching
+	# android.hardware.graphics.mapper@4.0-impl-mediatek.so.
+	if [ -f "$root_dir/vendor/etc/vintf/manifest.xml" ]; then
+		sed -i '/android\.hardware\.graphics\.mapper/,/<\/hal>/ s|<version>2\.1</version>|<version>4.0</version>|g; s|@2\.1::IMapper/default|@4.0::IMapper/default|g' \
+			"$root_dir/vendor/etc/vintf/manifest.xml"
 	fi
 
 	gpu_log "GPU asset staging complete."

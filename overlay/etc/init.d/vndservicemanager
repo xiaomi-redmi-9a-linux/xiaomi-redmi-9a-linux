@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+
+name="vndservicemanager"
+description="Android Vendor Binder Service Manager (/dev/vndbinder)"
+
+command="/system/bin/servicemanager"
+command_args="/dev/vndbinder"
+command_background="yes"
+pidfile="/run/vndservicemanager.pid"
+
+depend() {
+	need hwservicemanager
+}
