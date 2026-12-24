@@ -108,6 +108,13 @@ struct CaptureRequest {
     hidl_vec<StreamBuffer> outputBuffers;
 };
 
+struct CaptureResult3_4 {
+    uint32_t frameNumber;
+    uint8_t pad0[0x64];
+    hidl_vec<StreamBuffer> outputBuffers;
+    uint8_t pad1[0x18];
+};
+
 struct ReturnBase {
     uint8_t opaque[0x28];
 };
@@ -162,6 +169,7 @@ static void *g_sessClose = nullptr;
 
 static std::atomic<int> g_got_notify{0};
 static std::atomic<int> g_got_result{0};
+static std::atomic<uint32_t> g_completed_frame{0};
 static std::mutex g_cb_mtx;
 static std::condition_variable g_cb_cv;
 
@@ -190,7 +198,7 @@ static ReturnBase cb_interfaceChain(void *, void *fn_ptr) {
 }
 
 static ReturnBase cb_interfaceDescriptor(void *, void *fn_ptr) {
-    static hidl_string desc{"android.hardware.camera.device@3.5::ICameraDeviceCallback", 57, false};
+    static hidl_string desc{"android.hardware.camera.device@3.4::ICameraDeviceCallback", 57, false};
     invoke_stdfunc_1arg(fn_ptr, &desc);
     ReturnBase r{};
     return r;
@@ -199,6 +207,20 @@ static ReturnBase cb_interfaceDescriptor(void *, void *fn_ptr) {
 static ReturnBase cb_processCaptureResult(void *, const hidl_vec<uint8_t> *) {
     g_got_result.fetch_add(1);
     g_cb_cv.notify_all();
+    ReturnBase r{};
+    return r;
+}
+
+static ReturnBase cb_processCaptureResult34(void *, const hidl_vec<CaptureResult3_4> *results) {
+    if (results && results->mBuffer) {
+        for (uint32_t i = 0; i < results->mSize; i++) {
+            if (results->mBuffer[i].outputBuffers.mSize > 0) {
+                g_completed_frame.store(results->mBuffer[i].frameNumber);
+                g_got_result.fetch_add(1);
+                g_cb_cv.notify_all();
+            }
+        }
+    }
     ReturnBase r{};
     return r;
 }
@@ -309,7 +331,7 @@ static bool init_hidl_globals() {
     cb_vtable_raw[3 + 12] = (void *)cb_ret_void;
     cb_vtable_raw[3 + 13] = (void *)cb_processCaptureResult;
     cb_vtable_raw[3 + 14] = (void *)cb_notify;
-    cb_vtable_raw[3 + 15] = (void *)cb_processCaptureResult;
+    cb_vtable_raw[3 + 15] = (void *)cb_processCaptureResult34;
     memset(&g_cb, 0, sizeof(g_cb));
     g_cb.vptr = &cb_vtable_raw[3];
     g_refbase_ctor(g_cb.refbase);
@@ -464,6 +486,7 @@ struct CameraSession {
             stride = s;
         }
         frame_num = 0;
+        g_completed_frame.store(0);
         active = true;
         return true;
     }
@@ -495,7 +518,6 @@ struct CameraSession {
         static void *vt5[8];
         static FakeFunc fn5;
         init_fn(&fn5, vt5, (void *)cb_process_req);
-        int prev_result = g_got_result.load();
         ReturnBase ret5{};
         __asm__ __volatile__(
             "mov x8, %0\n" "mov x0, %1\n" "mov x1, %2\n" "mov x2, %3\n" "mov x3, %4\n" "blr %5\n"
@@ -504,7 +526,7 @@ struct CameraSession {
         {
             std::unique_lock<std::mutex> lk(g_cb_mtx);
             g_cb_cv.wait_for(lk, std::chrono::milliseconds(500), [&] {
-                return g_got_result.load() != prev_result;
+                return g_completed_frame.load() >= frame_num;
             });
         }
 
