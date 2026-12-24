@@ -1,0 +1,5 @@
+# Config file for gpsd server
+GPSD_OPTIONS=""
+DEVICES="/dev/ttyGNSS"
+GPSD_SOCKET="/var/run/gpsd.sock"
+rc_need="gnss-bridge"

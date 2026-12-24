@@ -1,0 +1,21 @@
+#!/sbin/openrc-run
+
+name="gnss-bridge"
+description="MediaTek GNSS HIDL to NMEA PTY Bridge (/dev/ttyGNSS)"
+
+command="/usr/local/bin/gnss-bridge"
+command_args="--pty /dev/ttyGNSS --quiet"
+command_background="yes"
+pidfile="/run/gnss-bridge.pid"
+
+depend() {
+	need android-gnss-hal
+}
+
+start_post() {
+	local i=0
+	while [ $i -lt 50 ] && [ ! -e /dev/ttyGNSS ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+}
