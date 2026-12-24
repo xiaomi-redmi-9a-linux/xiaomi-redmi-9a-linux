@@ -574,12 +574,12 @@ struct CameraSession {
             set_meta_u8(0x10009, 0); // ANDROID_CONTROL_AF_TRIGGER = IDLE
         }
         active = true;
+        submit_next(); // prime 2-deep pipeline
         return true;
     }
 
-    // Captures next frame into rotated BGRA32 buffer (rot_w = height, rot_h = width)
-    bool capture_frame_bgra(std::vector<uint8_t> &bgra_out) {
-        if (!active) return false;
+    void submit_next() {
+        if (!active) return;
         int idx = (int)(frame_num % kBufCount);
         frame_num++;
 
@@ -608,11 +608,20 @@ struct CameraSession {
         __asm__ __volatile__(
             "mov x8, %0\n" "mov x0, %1\n" "mov x1, %2\n" "mov x2, %3\n" "mov x3, %4\n" "blr %5\n"
             : : "r"(&ret5), "r"(g_session), "r"(&reqs), "r"(&caches), "r"(&fn5), "r"(g_processReq) : "x0", "x1", "x2", "x3", "x8", "memory", "cc");
+    }
+
+    // Pipelined capture: submits next request before waiting/converting current frame
+    bool capture_frame_bgra(std::vector<uint8_t> &bgra_out) {
+        if (!active || frame_num == 0) return false;
+        uint32_t wait_fn = frame_num;
+        int idx = (int)((wait_fn - 1) % kBufCount);
+
+        submit_next();
 
         {
             std::unique_lock<std::mutex> lk(g_cb_mtx);
             g_cb_cv.wait_for(lk, std::chrono::milliseconds(500), [&] {
-                return g_completed_frame.load() >= frame_num;
+                return g_completed_frame.load() >= wait_fn;
             });
         }
 
@@ -630,6 +639,13 @@ struct CameraSession {
     }
 
     void close() {
+        if (active && frame_num > 0) {
+            uint32_t last_fn = frame_num;
+            std::unique_lock<std::mutex> lk(g_cb_mtx);
+            g_cb_cv.wait_for(lk, std::chrono::milliseconds(150), [&] {
+                return g_completed_frame.load() >= last_fn;
+            });
+        }
         if (g_session) {
             ReturnBase rc{};
             __asm__ __volatile__(
@@ -915,6 +931,7 @@ int main() {
     std::string toast_msg;
     int toast_frames = 0;
     int flash_frames = 0;
+    bool ui_dirty = true;
     bool running = true;
 
     auto apply_all_settings = [&]() {
@@ -959,6 +976,7 @@ int main() {
             } else if (ev.type == ConfigureNotify &&
                        (ev.xconfigure.width != win_w || ev.xconfigure.height != win_h) &&
                        ev.xconfigure.width > 100 && ev.xconfigure.height > 100) {
+                ui_dirty = true;
                 win_w = ev.xconfigure.width;
                 win_h = ev.xconfigure.height;
                 cairo_destroy(cr);
@@ -979,6 +997,7 @@ int main() {
                     (unsigned char *)ximg->data, CAIRO_FORMAT_RGB24, win_w, win_h, ximg->bytes_per_line);
                 cr = cairo_create(csurf);
             } else if (ev.type == KeyPress) {
+                ui_dirty = true;
                 KeySym ks = XLookupKeysym(&ev.xkey, 0);
                 if (viewing_photo) {
                     if (ks == XK_Escape || ks == XK_q || ks == XK_Q) viewing_photo = false;
@@ -1010,6 +1029,7 @@ int main() {
                     }
                 }
             } else if (ev.type == ButtonPress && ev.xbutton.button == Button1) {
+                ui_dirty = true;
                 int bx = ev.xbutton.x, by = ev.xbutton.y;
                 if (viewing_photo) {
                     int bar_y = win_h - 110;
@@ -1265,9 +1285,12 @@ int main() {
                 }
             }
 
-            // Clear background
-            cairo_set_source_rgb(cr, 0.04, 0.04, 0.05);
-            cairo_paint(cr);
+            // Clear background only when UI bars need redraw
+            bool redraw_bars = ui_dirty || toast_frames > 0 || flash_frames > 0 || focus_frames > 0 || timer_rem > 0;
+            if (redraw_bars) {
+                cairo_set_source_rgb(cr, 0.04, 0.04, 0.05);
+                cairo_paint(cr);
+            }
 
             // Draw scaled viewfinder into top/center area (above bottom bar)
             int top_h = 84;
@@ -1329,6 +1352,13 @@ int main() {
                 cairo_stroke(cr);
                 focus_frames--;
             }
+
+            if (!redraw_bars) {
+                XShmPutImage(dpy, win, gc, ximg, dst_x, dst_y, dst_x, dst_y, (unsigned)dst_w, (unsigned)dst_h, False);
+                XFlush(dpy);
+                continue;
+            }
+            ui_dirty = (toast_frames > 0 || flash_frames > 0 || focus_frames > 0 || timer_rem > 0);
 
             // Top bar
             cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.8);
