@@ -169,6 +169,16 @@ unsafe extern "C" fn destroy_child(widget: *mut c_void, data: *mut c_void) {
     (gtk.gtk_widget_destroy)(widget);
 }
 
+fn fmt_hex_dec(hex: &str) -> String {
+    if hex == "-" || hex.is_empty() {
+        return "-".to_string();
+    }
+    match u64::from_str_radix(hex, 16) {
+        Ok(dec) => format!("{dec} (0x{hex})"),
+        Err(_) => hex.to_string(),
+    }
+}
+
 fn format_dbm(dbm: Option<i32>) -> (String, &'static str) {
     match dbm {
         Some(v) if v >= -85 => (format!("{v} dBm"), "sig-good"),
@@ -222,7 +232,12 @@ unsafe fn update_ui(state: &mut AppState, res: ScanResult) {
             remove_class(&state.gtk, state.serving_sig, c);
         }
         add_class(&state.gtk, state.serving_sig, sig_cls);
-        let meta = format!("{}  |  CID: {}  |  LAC: {}", first.rat, first.cid, first.lac);
+        let meta = format!(
+            "{}  |  CID: {}  |  LAC: {}",
+            first.rat,
+            fmt_hex_dec(&first.cid),
+            fmt_hex_dec(&first.lac)
+        );
         set_label(&state.gtk, state.serving_meta, &meta);
     } else {
         set_label(&state.gtk, state.serving_op, "No Cell Tower");
@@ -272,11 +287,16 @@ unsafe fn add_cell_card(gtk: &GtkApi, list_box: *mut c_void, idx: usize, cell: &
     (gtk.gtk_box_pack_start)(card, top, 0, 0, 0);
 
     let detail = format!(
-        "{}  |  MCC: {}  MNC: {:02}  |  CID: {}  |  LAC: {}",
-        cell.rat, cell.mcc, cell.mnc, cell.cid, cell.lac
+        "{}  |  MCC: {}  MNC: {:02}\nCID: {}  |  LAC: {}",
+        cell.rat,
+        cell.mcc,
+        cell.mnc,
+        fmt_hex_dec(&cell.cid),
+        fmt_hex_dec(&cell.lac)
     );
     let detail_lbl = (gtk.gtk_label_new)(cstr(&detail).as_ptr());
     (gtk.gtk_label_set_xalign)(detail_lbl, 0.0);
+    (gtk.gtk_label_set_line_wrap)(detail_lbl, 1);
     add_class(gtk, detail_lbl, "sub-text");
     (gtk.gtk_box_pack_start)(card, detail_lbl, 0, 0, 0);
 
@@ -487,6 +507,7 @@ fn main() {
 
         let serving_meta = (gtk.gtk_label_new)(cstr("Tap Scan or RF: ON").as_ptr());
         (gtk.gtk_label_set_xalign)(serving_meta, 0.0);
+        (gtk.gtk_label_set_line_wrap)(serving_meta, 1);
         add_class(&gtk, serving_meta, "sub-text");
         (gtk.gtk_box_pack_start)(serv_card, serving_meta, 0, 0, 0);
         (gtk.gtk_box_pack_start)(root, serv_card, 0, 0, 2);
