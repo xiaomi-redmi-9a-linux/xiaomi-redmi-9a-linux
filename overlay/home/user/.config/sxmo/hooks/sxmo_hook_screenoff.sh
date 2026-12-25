@@ -23,10 +23,10 @@ pkill -STOP conky 2>/dev/null || true
 # Bluetooth Smart Power Saving:
 # If Bluetooth is on, but NO devices are connected (e.g. not listening to music),
 # put the controller in low-power off state to save ~66 mA continuously.
-if bluetoothctl show 2>/dev/null | grep -q "Powered: yes"; then
-	if [ -z "$(bluetoothctl devices Connected 2>/dev/null)" ]; then
+if pgrep -x bluetoothd >/dev/null 2>&1 && timeout 2 bluetoothctl show 2>/dev/null | grep -q "Powered: yes"; then
+	if [ -z "$(timeout 2 bluetoothctl devices Connected 2>/dev/null)" ]; then
 		touch "${XDG_RUNTIME_DIR:-/tmp}/.sxmo_bt_auto_slept"
-		bluetoothctl power off >/dev/null 2>&1 || true
+		timeout 2 bluetoothctl power off >/dev/null 2>&1 || true
 		sxmo_log "bluetooth: auto-powered off on screenoff (no connected devices)"
 	fi
 fi
