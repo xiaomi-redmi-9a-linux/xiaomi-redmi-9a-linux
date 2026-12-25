@@ -18,6 +18,8 @@ Boots directly from an external MicroSD card via native Android fastboot. **Inte
 | **Hardware Keys** | ✅ Working | PMIC Power button + Volume Up/Down with Bonsai debounce |
 | **Audio (Speaker & Jack)**| ✅ Working | Built-in speaker + 3.5mm jack auto-detection daemon (`sxmo_jackmon`) |
 | **Camera (Rear & Front)** | ✅ Working | Rear 13MP (`hynix_hi1337_i`) & Front 5MP (`gc_gc5035_i`) via MTK Camera3 HIDL, live X11/MIT-SHM viewfinder & PNG capture (`camera-app`) |
+| **GPS / GNSS & Navigation** | ✅ Working | MT6765 `mnld` + GNSS HIDL 2.0 (`0x6765`), `gnss-bridge` (`/dev/ttyGNSS`), `gpsd`, Sxmo Config toggle, touch OSM + OSRM navigation (`nav-app`) |
+| **Haptics / Vibrator** | ✅ Working | MT6357 `regulator_vibrator` (`/sys/class/leds/vibrator`), non-root udev permissions, Sxmo `sxmo_vibrate` integration |
 | **Music Player** | ✅ Working | Amberol touch music player (`amberol`), MPRIS lockscreen media controls (`playerctl`), PipeWire S16LE |
 | **FM Radio** | ✅ Working | Built-in MT6631 FM receiver, loudspeaker & headphone routing, native Rust GTK3 touch GUI (`fm_radio_gui`), seek/scan |
 | **Sensors** | ✅ Working | Native Rust proxy (`mtk-sensor-proxy`), FreeDesktop `net.hadess.SensorProxy`, Accelerometer (orientation/tilt), Ambient Light (lux), Proximity (near/far) |
@@ -202,6 +204,8 @@ For in-depth hardware architecture and driver implementation details, refer to t
 * **[Timezone & 12-Hour Clock Architecture](docs/time-clock.md):** Asia/Kolkata timezone configuration, `sxmobar` periodic runner, and centered Conky desktop clock.
 * **[Hardware Video Decode](docs/HARDWARE_VIDEO_DECODE.md):** `droidvdec` + vendor HIDL OMX service, libhybris CFI linker fix, `droid-media-run` media environment, and on-screen XVideo presentation.
 * **[Camera Subsystem & App](docs/camera.md):** MediaTek Camera3 HIDL bring-up (`mtk-power-hal`, `android-graphics-allocator`, `mtk-camera-hal`, `IMapper@2.1` VINTF), `camera-capture` CLI, and `camera-app` live viewfinder GUI.
+* **[GPS / GNSS & Navigation](docs/gps.md):** MT6765 `mnld` + GNSS HIDL 2.0 (`0x6765` property shim), `gnss-bridge` PTY (`/dev/ttyGNSS`), `gpsd`, Sxmo Config toggle, and `nav-app` OSM + OSRM touch navigation.
+* **[Haptics / Vibrator](docs/haptics.md):** MT6357 `regulator_vibrator` sysfs interface, non-root `video` group udev rule, and `sxmo_vibrate` wrapper.
 
 ---
 
