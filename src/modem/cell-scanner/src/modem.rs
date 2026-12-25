@@ -1,37 +1,7 @@
-use std::ffi::c_int;
-use std::fs::OpenOptions;
-use std::io::{Read, Write};
-use std::os::unix::io::AsRawFd;
 use std::path::Path;
 use std::process::Command;
-use std::thread;
-use std::time::{Duration, Instant};
 
 use crate::operators::lookup_operator;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Termios {
-    c_iflag: u32,
-    c_oflag: u32,
-    c_cflag: u32,
-    c_lflag: u32,
-    c_line: u8,
-    c_cc: [u8; 32],
-    c_ispeed: u32,
-    c_ospeed: u32,
-}
-
-const F_SETFL: c_int = 4;
-const O_NONBLOCK: c_int = 0o4000;
-const TCSANOW: c_int = 0;
-
-extern "C" {
-    fn tcgetattr(fd: c_int, termios_p: *mut Termios) -> c_int;
-    fn tcsetattr(fd: c_int, optional_actions: c_int, termios_p: *const Termios) -> c_int;
-    fn cfmakeraw(termios_p: *mut Termios);
-    fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
-}
 
 #[derive(Clone, Debug)]
 pub struct CellInfo {
@@ -51,46 +21,23 @@ pub struct ScanResult {
     pub status_note: String,
 }
 
-fn send_at(cmd: &str, timeout_ms: u64) -> Result<String, String> {
-    let dev = "/dev/radio/pttycmd1";
-    if !Path::new(dev).exists() {
+fn send_at(cmd: &str) -> Result<String, String> {
+    if !Path::new("/dev/radio/pttycmd1").exists() {
         return Err("Modem device /dev/radio/pttycmd1 not ready".to_string());
     }
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(dev)
-        .map_err(|e| format!("Failed to open {dev}: {e}"))?;
-
-    let fd = file.as_raw_fd();
-    unsafe {
-        let mut tio = std::mem::zeroed::<Termios>();
-        if tcgetattr(fd, &mut tio) == 0 {
-            cfmakeraw(&mut tio);
-            tcsetattr(fd, TCSANOW, &tio);
-        }
-        fcntl(fd, F_SETFL, O_NONBLOCK);
+    let out = Command::new("doas")
+        .args(["/usr/local/bin/modem-at", cmd])
+        .output()
+        .map_err(|e| format!("Failed to run modem-at: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if err.is_empty() {
+            format!("modem-at exited with {}", out.status)
+        } else {
+            err
+        });
     }
-
-    let wire = format!("{cmd}\r\n");
-    file.write_all(wire.as_bytes())
-        .map_err(|e| format!("AT write error: {e}"))?;
-
-    let mut out = String::new();
-    let mut buf = [0u8; 2048];
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_millis(timeout_ms) {
-        match file.read(&mut buf) {
-            Ok(n) if n > 0 => {
-                out.push_str(&String::from_utf8_lossy(&buf[..n]));
-                if out.contains("\nOK") || out.contains("OK\r") || out.contains("ERROR") {
-                    break;
-                }
-            }
-            _ => thread::sleep(Duration::from_millis(50)),
-        }
-    }
-    Ok(out)
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
 fn rat_label(act: &str) -> String {
@@ -122,8 +69,16 @@ fn parse_ecell_lines(resp: &str) -> Vec<CellInfo> {
             Ok(v) => v,
             _ => continue,
         };
-        let cid = if parts[2].is_empty() { "-".to_string() } else { parts[2].to_string() };
-        let lac = if parts[3].is_empty() { "-".to_string() } else { parts[3].to_string() };
+        let cid = if parts[2].is_empty() {
+            "-".to_string()
+        } else {
+            parts[2].to_string()
+        };
+        let lac = if parts[3].is_empty() {
+            "-".to_string()
+        } else {
+            parts[3].to_string()
+        };
 
         // Field 9 in MTK +ECELL is quarter-dBm (e.g., -324 => -81 dBm)
         let dbm = parts
@@ -153,7 +108,16 @@ pub fn scan_towers() -> ScanResult {
         };
     }
 
-    let cfun = send_at("AT+CFUN?", 1500).unwrap_or_default();
+    let cfun = match send_at("AT+CFUN?") {
+        Ok(s) => s,
+        Err(e) => {
+            return ScanResult {
+                rf_on: false,
+                cells: Vec::new(),
+                status_note: e,
+            };
+        }
+    };
     let rf_on = cfun.contains("+CFUN: 1");
     if !rf_on {
         return ScanResult {
@@ -163,7 +127,7 @@ pub fn scan_towers() -> ScanResult {
         };
     }
 
-    match send_at("AT+ECELL", 2000) {
+    match send_at("AT+ECELL") {
         Ok(resp) => {
             let cells = parse_ecell_lines(&resp);
             let status_note = if cells.is_empty() {
