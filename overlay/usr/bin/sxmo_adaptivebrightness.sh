@@ -16,9 +16,26 @@ export SILENT=1
 timeout=2
 
 
+monpid=""
+
+start_mon() {
+	[ -n "$monpid" ] && kill -0 "$monpid" 2>/dev/null && return
+	monitor-sensor --light > /dev/null 2>&1 &
+	monpid=$!
+	sleep 0.3
+}
+
+stop_mon() {
+	if [ -n "$monpid" ]; then
+		kill "$monpid" 2>/dev/null || true
+		wait "$monpid" 2>/dev/null || true
+		monpid=""
+	fi
+}
+
 finalize() {
-	kill "$monpid"
-	pkill -P $$
+	stop_mon
+	pkill -P $$ 2>/dev/null || true
 }
 
 # Function to convert lux values to brightness
@@ -65,12 +82,9 @@ dbus-send --system --dest=net.hadess.SensorProxy --print-reply=literal \
 	/net/hadess/SensorProxy org.freedesktop.DBus.Properties.Get \
 	string:net.hadess.SensorProxy string:LightLevelUnit | grep -q "lux" || exit 1
 
-# Setup sensor monitoring and grab pid
-monitor-sensor --light > /dev/null &
-monpid=$!
-
 while :; do
 	if [ "$(cat "$SXMO_STATE")" = "unlock" ]; then
+		start_mon
 		# Cut processed the string in 1/2 the time of awk with hyperfine tests
 		lux_value=$(dbus-send --system --dest=net.hadess.SensorProxy --print-reply=literal \
 			/net/hadess/SensorProxy org.freedesktop.DBus.Properties.Get \
@@ -80,7 +94,8 @@ while :; do
 		# Stop brightness jitter by sleeping
 		sleep "$timeout"
 	else
-		# Sleep for next unlocked check
+		# Release ALS claim while screen is off so mtk-sensor-proxy idles at 0 wakeups/sec
+		stop_mon
 		sleep "$timeout"
 	fi
 done &
