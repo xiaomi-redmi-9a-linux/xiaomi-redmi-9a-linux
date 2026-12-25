@@ -22,6 +22,13 @@ pub struct ScanResult {
 }
 
 fn send_at(cmd: &str) -> Result<String, String> {
+    // gsm0710muxd briefly unlinks and recreates /dev/radio/pttycmd1 after a client closes it
+    for _ in 0..10 {
+        if Path::new("/dev/radio/pttycmd1").exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     if !Path::new("/dev/radio/pttycmd1").exists() {
         return Err("Modem device /dev/radio/pttycmd1 not ready".to_string());
     }
