@@ -58,43 +58,49 @@ fn parse_ecell_lines(resp: &str) -> Vec<CellInfo> {
             continue;
         };
         let parts: Vec<&str> = rest.split(',').map(|s| s.trim().trim_matches('"')).collect();
-        if parts.len() < 6 {
+        if parts.len() < 10 {
             continue;
         }
-        let mcc: u16 = match parts[4].parse() {
-            Ok(v) if v > 0 => v,
-            _ => continue,
-        };
-        let mnc: u16 = match parts[5].parse() {
-            Ok(v) => v,
-            _ => continue,
-        };
-        let cid = if parts[2].is_empty() {
-            "-".to_string()
-        } else {
-            parts[2].to_string()
-        };
-        let lac = if parts[3].is_empty() {
-            "-".to_string()
-        } else {
-            parts[3].to_string()
-        };
+        // Format: +ECELL: <num_cells>,<act>,<cid>,<lac>,<mcc>,<mnc>,<bsic>,<arfcn>,<rxlev>,<sig_qdbm>,<rat>,... (13 fields/cell)
+        for chunk in parts[1..].chunks(13) {
+            if chunk.len() < 9 {
+                break;
+            }
+            let mcc: u16 = match chunk[3].parse() {
+                Ok(v) if v > 0 => v,
+                _ => continue,
+            };
+            let mnc: u16 = match chunk[4].parse() {
+                Ok(v) => v,
+                _ => continue,
+            };
+            let cid = if chunk[1].is_empty() {
+                "-".to_string()
+            } else {
+                chunk[1].to_string()
+            };
+            let lac = if chunk[2].is_empty() {
+                "-".to_string()
+            } else {
+                chunk[2].to_string()
+            };
 
-        // Field 9 in MTK +ECELL is quarter-dBm (e.g., -324 => -81 dBm)
-        let dbm = parts
-            .get(9)
-            .and_then(|s| s.parse::<i32>().ok())
-            .map(|raw| if raw < -150 { raw / 4 } else { raw });
+            // Field 8 in each 13-field record is quarter-dBm (e.g., -344 => -86 dBm)
+            let dbm = chunk
+                .get(8)
+                .and_then(|s| s.parse::<i32>().ok())
+                .map(|raw| if raw < -150 { raw / 4 } else { raw });
 
-        cells.push(CellInfo {
-            rat: rat_label(parts[1]),
-            cid,
-            lac,
-            mcc,
-            mnc,
-            operator: lookup_operator(mcc, mnc),
-            dbm,
-        });
+            cells.push(CellInfo {
+                rat: rat_label(chunk[0]),
+                cid,
+                lac,
+                mcc,
+                mnc,
+                operator: lookup_operator(mcc, mnc),
+                dbm,
+            });
+        }
     }
     cells
 }
