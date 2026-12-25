@@ -206,6 +206,7 @@ For in-depth hardware architecture and driver implementation details, refer to t
 * **[Camera Subsystem & App](docs/camera.md):** MediaTek Camera3 HIDL bring-up (`mtk-power-hal`, `android-graphics-allocator`, `mtk-camera-hal`, `IMapper@2.1` VINTF), `camera-capture` CLI, and `camera-app` live viewfinder GUI.
 * **[GPS / GNSS & Navigation](docs/gps.md):** MT6765 `mnld` + GNSS HIDL 2.0 (`0x6765` property shim), `gnss-bridge` PTY (`/dev/ttyGNSS`), `gpsd`, Sxmo Config toggle, and `nav-app` OSM + OSRM touch navigation.
 * **[Haptics / Vibrator](docs/haptics.md):** MT6357 `regulator_vibrator` sysfs interface, non-root `video` group udev rule, and `sxmo_vibrate` wrapper.
+* **[Rootfs Builder & Scripts Guide](scripts/README.md):** Options, environment variables, proprietary blob staging, and MicroSD deployment for `build-alpine-rootfs.sh`.
 
 ---
 
