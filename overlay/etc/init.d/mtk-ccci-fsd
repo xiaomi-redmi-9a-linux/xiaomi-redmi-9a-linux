@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+
+name="mtk-ccci-fsd"
+description="MediaTek CCCI Modem Filesystem Daemon"
+
+command="/vendor/bin/ccci_fsd"
+command_args="0"
+command_background="yes"
+pidfile="/run/mtk-ccci-fsd.pid"
+export LD_LIBRARY_PATH="/system/lib:/system/lib/vndk-29:/vendor/lib"
+export LD_PRELOAD="/vendor/lib/libmodem_prop_shim.so"
+
+start_pre() {
+	mkdir -p /mnt/vendor/nvdata/md /mnt/vendor/protect_f/md /mnt/vendor/protect_s/md /data/vendor/mdlpm
+}

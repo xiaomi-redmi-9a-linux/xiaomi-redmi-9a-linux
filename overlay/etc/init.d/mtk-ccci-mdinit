@@ -1,0 +1,28 @@
+#!/sbin/openrc-run
+
+name="mtk-ccci-mdinit"
+description="MediaTek CCCI Modem Init Daemon"
+
+command="/vendor/bin/ccci_mdinit"
+command_args="0"
+command_background="yes"
+pidfile="/run/mtk-ccci-mdinit.pid"
+export LD_LIBRARY_PATH="/system/lib:/system/lib/vndk-29:/vendor/lib"
+export LD_PRELOAD="/vendor/lib/libmodem_prop_shim.so"
+
+depend() {
+	need mtk-ccci-fsd mtk-ccci-rpcd
+}
+
+start_pre() {
+	mkdir -p /data/vendor/ccci_cfg
+}
+
+start_post() {
+	local i=0
+	while [ $i -lt 50 ]; do
+		grep -q "md1:4" /sys/kernel/ccci/boot 2>/dev/null && break
+		sleep 0.1
+		i=$((i + 1))
+	done
+}

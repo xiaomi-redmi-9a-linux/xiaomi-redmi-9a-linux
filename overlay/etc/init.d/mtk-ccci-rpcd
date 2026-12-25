@@ -1,0 +1,11 @@
+#!/sbin/openrc-run
+
+name="mtk-ccci-rpcd"
+description="MediaTek CCCI Modem RPC Daemon"
+
+command="/vendor/bin/ccci_rpcd"
+command_args="0"
+command_background="yes"
+pidfile="/run/mtk-ccci-rpcd.pid"
+export LD_LIBRARY_PATH="/system/lib:/system/lib/vndk-29:/vendor/lib"
+export LD_PRELOAD="/vendor/lib/libmodem_prop_shim.so"
