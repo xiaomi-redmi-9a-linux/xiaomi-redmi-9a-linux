@@ -1,0 +1,12 @@
+[package]
+name = "cell-scanner"
+version = "0.1.0"
+edition = "2021"
+description = "Lightweight touch-friendly Rust GTK3 Cell Tower Scanner for Xiaomi Redmi 9A"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

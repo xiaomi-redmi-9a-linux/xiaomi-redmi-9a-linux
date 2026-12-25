@@ -12,6 +12,7 @@ start_modem() {
 	rc-service mtk-ccci-mdinit start >/dev/null 2>&1 || true
 	rc-service mtk-gsm0710muxd start >/dev/null 2>&1 || true
 	if [ -e /dev/radio/pttycmd1 ]; then
+		chmod 0666 /dev/radio/pttycmd1 2>/dev/null || true
 		/usr/local/bin/modem-at AT+CFUN=1 >/dev/null 2>&1 || true
 	fi
 	echo "Modem enabled"

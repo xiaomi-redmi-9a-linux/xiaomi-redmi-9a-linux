@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Cell Scanner
+Comment=Scan nearby cellular towers and signal strength
+Exec=/usr/local/bin/cell-scanner
+Icon=network-cellular
+Terminal=false
+Categories=Network;Utility;
