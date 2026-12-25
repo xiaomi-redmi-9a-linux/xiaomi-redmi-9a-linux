@@ -137,7 +137,7 @@ for s in bootmisc hostname modules sysctl syslog wpa_supplicant wpa_cli networki
     [ -f "$BUILD_DIR/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "$BUILD_DIR/etc/runlevels/boot/$s"
 done
 
-for s in local dbus bluetooth mtk-bt-bridge mtk-sensor-proxy brightnessctl sshd tinydm hwservicemanager vndservicemanager rd-configstore android-omx mtk-power-hal android-graphics-allocator mtk-camera-hal; do
+for s in local dbus mtk-bt-bridge mtk-sensor-proxy brightnessctl sshd tinydm hwservicemanager vndservicemanager rd-configstore android-omx; do
     [ -f "$BUILD_DIR/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "$BUILD_DIR/etc/runlevels/default/$s"
 done
 

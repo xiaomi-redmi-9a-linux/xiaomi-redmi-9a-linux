@@ -31,6 +31,9 @@ case "$1" in
 
         # 5. Ensure Wi-Fi 802.11 power saving is enabled
         iw dev wlan0 set power_save on 2>/dev/null || true
+
+        # 6. Pause desktop conky clock while display is off
+        pkill -STOP -x conky 2>/dev/null || true
         ;;
     unlock|performance|normal)
         # 1. Bring all 8 cores back online
@@ -48,5 +51,8 @@ case "$1" in
 
         # 4. Keep the validated battery policy consistent after resume
         iw dev wlan0 set power_save on 2>/dev/null || true
+
+        # 5. Resume desktop conky clock
+        pkill -CONT -x conky 2>/dev/null || true
         ;;
 esac
