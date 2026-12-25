@@ -12,7 +12,7 @@ use gtk_ffi::{
     cstr, GtkApi, GTK_ORIENTATION_HORIZONTAL, GTK_ORIENTATION_VERTICAL, GTK_POLICY_AUTOMATIC,
     GTK_POLICY_NEVER, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION, GTK_WINDOW_TOPLEVEL,
 };
-use modem::{scan_towers, set_rf, CellInfo, ScanResult};
+use modem::{scan_towers, set_rat_mode, set_rf, CellInfo, RatMode, ScanResult};
 
 const CSS: &str = r#"
 window {
@@ -112,6 +112,7 @@ button:active {
 enum WorkerMsg {
     ScanDone(ScanResult),
     RfDone(Result<(), String>),
+    ModeDone(Result<(), String>),
 }
 
 struct AppState {
@@ -120,6 +121,7 @@ struct AppState {
     rx: Receiver<WorkerMsg>,
     busy: bool,
     rf_on: bool,
+    rat_mode: RatMode,
     auto_scan: bool,
     last_auto: Instant,
 
@@ -130,6 +132,7 @@ struct AppState {
     serving_meta: *mut c_void,
     list_box: *mut c_void,
     scan_btn: *mut c_void,
+    mode_btn: *mut c_void,
     auto_btn: *mut c_void,
     rf_btn: *mut c_void,
 }
@@ -185,6 +188,8 @@ unsafe fn trigger_scan(state: &mut AppState) {
 
 unsafe fn update_ui(state: &mut AppState, res: ScanResult) {
     state.rf_on = res.rf_on;
+    state.rat_mode = res.rat_mode;
+    set_btn_label(&state.gtk, state.mode_btn, res.rat_mode.label());
     set_label(&state.gtk, state.status_label, &res.status_note);
 
     if res.rf_on {
@@ -297,6 +302,30 @@ unsafe extern "C" fn on_auto_clicked(_w: *mut c_void, data: *mut c_void) {
     }
 }
 
+unsafe extern "C" fn on_mode_clicked(_w: *mut c_void, data: *mut c_void) {
+    let state = &mut *(data as *mut AppState);
+    if state.busy {
+        return;
+    }
+    let next = state.rat_mode.next();
+    state.rat_mode = next;
+    state.busy = true;
+    set_btn_label(&state.gtk, state.mode_btn, next.label());
+    set_label(
+        &state.gtk,
+        state.status_label,
+        &format!("Switching to {}...", next.label()),
+    );
+    let tx = state.tx.clone();
+    thread::spawn(move || {
+        let r = set_rat_mode(next);
+        if r.is_ok() {
+            thread::sleep(std::time::Duration::from_millis(2500));
+        }
+        let _ = tx.send(WorkerMsg::ModeDone(r));
+    });
+}
+
 unsafe extern "C" fn on_rf_clicked(_w: *mut c_void, data: *mut c_void) {
     let state = &mut *(data as *mut AppState);
     if state.busy {
@@ -332,7 +361,7 @@ unsafe extern "C" fn on_tick(data: *mut c_void) -> c_int {
                 set_btn_label(&state.gtk, state.scan_btn, "Scan");
                 update_ui(state, res);
             }
-            WorkerMsg::RfDone(res) => {
+            WorkerMsg::RfDone(res) | WorkerMsg::ModeDone(res) => {
                 state.busy = false;
                 if let Err(e) = res {
                     set_label(&state.gtk, state.status_label, &e);
@@ -428,11 +457,15 @@ fn main() {
         (gtk.gtk_box_pack_start)(root, scrolled, 1, 1, 4);
 
         // Bottom controls
-        let bar = (gtk.gtk_box_new)(GTK_ORIENTATION_HORIZONTAL, 8);
+        let bar = (gtk.gtk_box_new)(GTK_ORIENTATION_HORIZONTAL, 6);
         let scan_btn = (gtk.gtk_button_new_with_label)(cstr("Scan").as_ptr());
         add_class(&gtk, scan_btn, "btn-primary");
         (gtk.gtk_widget_set_size_request)(scan_btn, -1, 56);
         (gtk.gtk_box_pack_start)(bar, scan_btn, 1, 1, 2);
+
+        let mode_btn = (gtk.gtk_button_new_with_label)(cstr("Mode: Auto").as_ptr());
+        (gtk.gtk_widget_set_size_request)(mode_btn, -1, 56);
+        (gtk.gtk_box_pack_start)(bar, mode_btn, 1, 1, 2);
 
         let auto_btn = (gtk.gtk_button_new_with_label)(cstr("Auto: OFF").as_ptr());
         (gtk.gtk_widget_set_size_request)(auto_btn, -1, 56);
@@ -451,6 +484,7 @@ fn main() {
             rx,
             busy: false,
             rf_on: false,
+            rat_mode: RatMode::Auto,
             auto_scan: false,
             last_auto: Instant::now(),
             status_label,
@@ -460,6 +494,7 @@ fn main() {
             serving_meta,
             list_box,
             scan_btn,
+            mode_btn,
             auto_btn,
             rf_btn,
         }));
@@ -485,6 +520,14 @@ fn main() {
             scan_btn,
             cstr("clicked").as_ptr(),
             on_scan_clicked as *const c_void,
+            state as *mut c_void,
+            ptr::null_mut(),
+            0,
+        );
+        (s_ref.gtk.g_signal_connect_data)(
+            mode_btn,
+            cstr("clicked").as_ptr(),
+            on_mode_clicked as *const c_void,
             state as *mut c_void,
             ptr::null_mut(),
             0,
