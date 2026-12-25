@@ -13,7 +13,7 @@ depend() {
 start() {
 	ebegin "Starting ${name}"
 	mkdir -p /dev/radio
-	/vendor/bin/gsm0710muxd -s /dev/ttyC0 -f 512 -n 8 -m basic >/dev/null 2>&1
+	/vendor/bin/gsm0710muxd -s /dev/ttyC0 -f 512 -n 8 -m basic >/dev/null 2>&1 &
 	local i=0
 	while [ $i -lt 40 ] && [ ! -e /dev/radio/pttycmd1 ]; do
 		sleep 0.1

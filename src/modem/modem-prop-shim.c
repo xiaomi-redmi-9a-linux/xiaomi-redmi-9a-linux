@@ -62,6 +62,8 @@ int property_get(const char *key, char *value, const char *default_value) {
             ret = my_strcpy(value, "9");
         } else if (my_strcmp(key, "ro.build.type") == 0) {
             ret = my_strcpy(value, "user");
+        } else if (my_strcmp(key, "vendor.service.nvram_init") == 0) {
+            ret = my_strcpy(value, "Ready");
         } else if (default_value) {
             ret = my_strcpy(value, default_value);
         } else {
