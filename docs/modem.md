@@ -28,3 +28,12 @@ Verified from a clean reboot (`md1:0` → `md1:4`) with `doas /usr/local/bin/mod
   - `AT+CPIN?` → `ERROR` (or `+CME ERROR: SIM not inserted` with `AT+CMEE=2`)
   - `AT+CREG?` → `+CREG: 0,2` / `OK` (searching / emergency-ready)
 - `doas /usr/local/bin/modem-toggle.sh off` switches RF off (`AT+CFUN?` → `+CFUN: 0`)
+
+## 5. Cell Tower Scanner UI (`cell-scanner`)
+- **App:** [src/modem/cell-scanner/](../src/modem/cell-scanner/Cargo.toml) → `/usr/local/bin/cell-scanner` (352 KB `aarch64` `musl` Rust binary dynamically loading `libgtk-3.so.0` at runtime; launched from **Sxmo Apps → Cell Scanner**).
+- **Permissions & PTY Behavior:** `gsm0710muxd` owns the underlying `/dev/pts/*` PTY (`1001:1001`, `0660`) and briefly unlinks/recreates `/dev/radio/pttycmd1` after a client closes it. `cell-scanner` therefore routes AT commands through `doas /usr/local/bin/modem-at` ([56-modem.conf](../overlay/etc/doas.d/56-modem.conf)) and waits up to `2000 ms` for `/dev/radio/pttycmd1` to reappear between commands.
+- **Controls & Scanning:**
+  - **Scan / Auto (3 s):** Queries `AT+CFUN?`, `AT+ERAT?`, and `AT+ECELL` (parsing all 13-field serving and neighbor cell records, converting quarter-dBm values to `dBm`).
+  - **Mode (Auto / 4G / 3G / 2G):** Switches RAT via `AT+ERAT=6` (Auto), `3` (4G LTE), `1` (3G UMTS), or `0` (2G GSM).
+  - **RF: ON / OFF:** Calls `doas /usr/local/bin/modem-toggle.sh on/off`.
+  - **Operator Lookup:** Built-in MCC/MNC table (`404`/`405` Indian circles + common global carriers). Without a SIM, the modem camps on one emergency-capable network (`+CREG: 0,2`), `AT+COPS=?` returns `ERROR`, and 4G LTE neighbor cells only report physical-layer signal (`MCC: 0`, `CID: 0FFFFFFF`, shown as `4G LTE Neighbor`).

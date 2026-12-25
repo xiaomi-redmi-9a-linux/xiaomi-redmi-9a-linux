@@ -13,13 +13,14 @@ flowchart TD
     SHIM["libmodem_prop_shim.so (mtk_md1_support=9)"]
     MUXD["mtk-gsm0710muxd (/dev/ttyC0 -> /dev/radio/pttycmd1..11)"]
     AT["modem-at (AT CLI)"]
+    UI["cell-scanner (Rust GTK3 UI)"]
 
     LK --> MDINIT
     FSD --> MDINIT
     RPCD --> MDINIT
     SHIM -. LD_PRELOAD .-> MDINIT
     SHIM -. LD_PRELOAD .-> MUXD
-    MDINIT --> MUXD --> AT
+    MDINIT --> MUXD --> AT --> UI
 ```
 
 ## Components
@@ -32,5 +33,10 @@ flowchart TD
   ```
 - **`modem-at.c`** → `/usr/local/bin/modem-at`
   64-bit `musl` CLI to send AT commands to `/dev/radio/pttycmd1` (compiled on-device with `gcc -O2 -Wall -Wextra -o /usr/local/bin/modem-at modem-at.c`).
+- **`cell-scanner/`** → `/usr/local/bin/cell-scanner`
+  Pure-Rust GTK3 Cell Tower Scanner UI (`dlopen` `libgtk-3.so.0`, zero Cargo dependencies) with `AT+ECELL` multi-cell parsing, MCC/MNC operator lookup, `Auto`/`4G`/`3G`/`2G` RAT selector (`AT+ERAT`), and `RF: ON/OFF` toggle.
+  ```bash
+  make -C src/modem/cell-scanner
+  ```
 
 See [`../../docs/modem.md`](../../docs/modem.md) for OpenRC services, vendor blobs, and AT verification.
