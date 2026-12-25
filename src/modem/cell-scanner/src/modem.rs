@@ -78,7 +78,7 @@ pub struct ScanResult {
 
 fn send_at(cmd: &str) -> Result<String, String> {
     // gsm0710muxd briefly unlinks and recreates /dev/radio/pttycmd1 after a client closes it
-    for _ in 0..10 {
+    for _ in 0..40 {
         if Path::new("/dev/radio/pttycmd1").exists() {
             break;
         }
