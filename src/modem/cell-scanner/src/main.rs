@@ -1,5 +1,4 @@
 mod gtk_ffi;
-mod locate;
 mod modem;
 mod operators;
 
@@ -13,7 +12,6 @@ use gtk_ffi::{
     cstr, GtkApi, GTK_ORIENTATION_HORIZONTAL, GTK_ORIENTATION_VERTICAL, GTK_POLICY_AUTOMATIC,
     GTK_POLICY_NEVER, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION, GTK_WINDOW_TOPLEVEL,
 };
-use locate::{geolocate_cells, GeoFix};
 use modem::{scan_towers, set_rat_mode, set_rf, CellInfo, RatMode, ScanResult};
 
 const CSS: &str = r#"
@@ -115,7 +113,6 @@ enum WorkerMsg {
     ScanDone(ScanResult),
     RfDone(Result<(), String>),
     ModeDone(Result<(), String>),
-    LocateDone(Result<GeoFix, String>),
 }
 
 struct AppState {
@@ -127,7 +124,6 @@ struct AppState {
     rat_mode: RatMode,
     auto_scan: bool,
     last_auto: Instant,
-    last_cells: Vec<CellInfo>,
 
     status_label: *mut c_void,
     rf_badge: *mut c_void,
@@ -137,7 +133,6 @@ struct AppState {
     list_box: *mut c_void,
     scan_btn: *mut c_void,
     mode_btn: *mut c_void,
-    locate_btn: *mut c_void,
     auto_btn: *mut c_void,
     rf_btn: *mut c_void,
 }
@@ -204,7 +199,6 @@ unsafe fn trigger_scan(state: &mut AppState) {
 unsafe fn update_ui(state: &mut AppState, res: ScanResult) {
     state.rf_on = res.rf_on;
     state.rat_mode = res.rat_mode;
-    state.last_cells = res.cells.clone();
     set_btn_label(&state.gtk, state.mode_btn, res.rat_mode.label());
     set_label(&state.gtk, state.status_label, &res.status_note);
 
@@ -352,26 +346,6 @@ unsafe extern "C" fn on_mode_clicked(_w: *mut c_void, data: *mut c_void) {
     });
 }
 
-unsafe extern "C" fn on_locate_clicked(_w: *mut c_void, data: *mut c_void) {
-    let state = &mut *(data as *mut AppState);
-    if state.busy {
-        return;
-    }
-    if state.last_cells.is_empty() {
-        set_label(&state.gtk, state.status_label, "Scan a tower first before locating.");
-        return;
-    }
-    state.busy = true;
-    set_btn_label(&state.gtk, state.locate_btn, "...");
-    set_label(&state.gtk, state.status_label, "Querying BeaconDB...");
-    let cells = state.last_cells.clone();
-    let tx = state.tx.clone();
-    thread::spawn(move || {
-        let r = geolocate_cells(&cells);
-        let _ = tx.send(WorkerMsg::LocateDone(r));
-    });
-}
-
 unsafe extern "C" fn on_rf_clicked(_w: *mut c_void, data: *mut c_void) {
     let state = &mut *(data as *mut AppState);
     if state.busy {
@@ -413,22 +387,6 @@ unsafe extern "C" fn on_tick(data: *mut c_void) -> c_int {
                     set_label(&state.gtk, state.status_label, &e);
                 } else {
                     trigger_scan(state);
-                }
-            }
-            WorkerMsg::LocateDone(res) => {
-                state.busy = false;
-                set_btn_label(&state.gtk, state.locate_btn, "Locate");
-                match res {
-                    Ok(fix) => {
-                        let txt = format!(
-                            "Approx: {:.5}, {:.5} (±{:.0} m)",
-                            fix.lat, fix.lng, fix.accuracy_m
-                        );
-                        set_label(&state.gtk, state.status_label, &txt);
-                    }
-                    Err(e) => {
-                        set_label(&state.gtk, state.status_label, &e);
-                    }
                 }
             }
         }
@@ -530,10 +488,6 @@ fn main() {
         (gtk.gtk_widget_set_size_request)(mode_btn, -1, 56);
         (gtk.gtk_box_pack_start)(bar, mode_btn, 1, 1, 2);
 
-        let locate_btn = (gtk.gtk_button_new_with_label)(cstr("Locate").as_ptr());
-        (gtk.gtk_widget_set_size_request)(locate_btn, -1, 56);
-        (gtk.gtk_box_pack_start)(bar, locate_btn, 1, 1, 2);
-
         let auto_btn = (gtk.gtk_button_new_with_label)(cstr("Auto: OFF").as_ptr());
         (gtk.gtk_widget_set_size_request)(auto_btn, -1, 56);
         (gtk.gtk_box_pack_start)(bar, auto_btn, 1, 1, 2);
@@ -554,7 +508,6 @@ fn main() {
             rat_mode: RatMode::Auto,
             auto_scan: false,
             last_auto: Instant::now(),
-            last_cells: Vec::new(),
             status_label,
             rf_badge,
             serving_op,
@@ -563,7 +516,6 @@ fn main() {
             list_box,
             scan_btn,
             mode_btn,
-            locate_btn,
             auto_btn,
             rf_btn,
         }));
@@ -597,14 +549,6 @@ fn main() {
             mode_btn,
             cstr("clicked").as_ptr(),
             on_mode_clicked as *const c_void,
-            state as *mut c_void,
-            ptr::null_mut(),
-            0,
-        );
-        (s_ref.gtk.g_signal_connect_data)(
-            locate_btn,
-            cstr("clicked").as_ptr(),
-            on_locate_clicked as *const c_void,
             state as *mut c_void,
             ptr::null_mut(),
             0,
