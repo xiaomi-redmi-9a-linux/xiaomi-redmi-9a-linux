@@ -25,8 +25,12 @@ flowchart TD
 ## Components
 
 - **`modem-prop-shim.c`** → `/vendor/lib/libmodem_prop_shim.so`
-  32-bit `LD_PRELOAD` shim providing `ro.vendor.mtk_md1_support=9`, `ro.vendor.mtk_ril_mode=c6m_1rild`, `ro.vendor.mtk_rild_read_imsi=1`, and `init.svc.vendor.*` properties so `ccci_mdinit` and `gsm0710muxd` start without Android's `init`.
+  32-bit `LD_PRELOAD` shim providing `ro.vendor.mtk_md1_support=9`, `ro.vendor.mtk_ril_mode=c6m_1rild`, `ro.vendor.mtk_rild_read_imsi=1`, `vendor.service.nvram_init=Ready`, and `init.svc.vendor.*` properties so `ccci_mdinit` and `gsm0710muxd` start without Android's `init`. Set `MODEM_PROP_SHIM_DEBUG=1` to log property lookups and Android logs to stderr.
+  ```bash
+  zyc_clang/bin/clang -c --target=armv7a-linux-androideabi29 -fPIC -O2 -Wall -Wextra -o /tmp/modem-prop-shim.o src/modem/modem-prop-shim.c
+  ld.lld-21 -shared -soname libmodem_prop_shim.so --allow-shlib-undefined -o overlay/vendor/lib/libmodem_prop_shim.so /tmp/modem-prop-shim.o
+  ```
 - **`modem-at.c`** → `/usr/local/bin/modem-at`
-  64-bit `musl` CLI to send AT commands to `/dev/radio/pttycmd1`.
+  64-bit `musl` CLI to send AT commands to `/dev/radio/pttycmd1` (compiled on-device with `gcc -O2 -Wall -Wextra -o /usr/local/bin/modem-at modem-at.c`).
 
 See [`../../docs/modem.md`](../../docs/modem.md) for OpenRC services, vendor blobs, and AT verification.
