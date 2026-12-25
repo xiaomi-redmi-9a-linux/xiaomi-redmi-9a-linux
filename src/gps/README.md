@@ -1,0 +1,27 @@
+# GPS / GNSS & Navigation (`src/gps/`)
+
+Provides MediaTek MT6765 GNSS bring-up, `gpsd` NMEA bridging, and a touch-friendly navigation GUI.
+
+## Architecture
+
+```text
+MT6631 GNSS DSP (/dev/stpgps, /dev/gps_emi)
+  └── mnld (32-bit Stock Android 10 + libgnss_prop_shim.so: chipid=0x6765)
+        └── @mtk_mnl2hal / @mtk_hal2mnl (abstract UNIX sockets)
+              └── android.hardware.gnss@2.0-service-mediatek (HIDL)
+                    └── gnss-bridge (64-bit musl + libhybris)
+                          ├── CLI mode (gps-test): stdout NMEA / SV / FIX
+                          └── PTY mode (/dev/ttyGNSS) ──> gpsd (127.0.0.1:2947)
+                                                            └── nav-app (X11/MIT-SHM + Cairo)
+```
+
+## Components
+
+- **`gnss-prop-shim.c`** → `/vendor/lib/libgnss_prop_shim.so`
+  32-bit `LD_PRELOAD` shim supplying Android properties (`persist.vendor.connsys.chipid=0x6765`, `vendor.service.nvram_init=Ready`, `vendor.connsys.driver.ready=yes`, `persist.vendor.radio.mnl.prop=00110011`) required for `mnld` to boot the GNSS DSP.
+- **`gnss-bridge.cpp`** → `/usr/local/bin/gnss-bridge` (symlinked as `gps-test`)
+  64-bit `musl` HIDL client (`android.hardware.gnss@1.0::IGnss/default` via `libhybris`). Streams NMEA-0183 sentences to `/dev/ttyGNSS` for `gpsd` or prints live `[STATUS]`, `[SV]`, `[FIX]`, and NMEA to stdout.
+- **`nav-app.cpp`** → `/usr/local/bin/nav-app`
+  Touch-friendly X11 `MIT-SHM` + Cairo navigation app: connects to `gpsd` (`127.0.0.1:2947`), caches OpenStreetMap tiles in `~/.cache/nav-app/tiles/`, provides an in-app QWERTY keyboard with debounced Nominatim autocomplete, and renders OSRM turn-by-turn routes.
+
+See [`../../docs/gps.md`](../../docs/gps.md) for service setup and DPMS notes.
