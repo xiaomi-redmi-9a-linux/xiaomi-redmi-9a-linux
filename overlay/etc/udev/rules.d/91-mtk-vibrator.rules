@@ -1,0 +1,1 @@
+SUBSYSTEM=="leds", KERNEL=="vibrator", RUN+="/bin/chgrp video /sys%p/duration /sys%p/activate /sys%p/brightness", RUN+="/bin/chmod 0664 /sys%p/duration /sys%p/activate /sys%p/brightness"

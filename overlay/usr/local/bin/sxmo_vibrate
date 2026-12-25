@@ -1,0 +1,15 @@
+#!/bin/sh
+# MediaTek MT6357 regulator_vibrator implementation of sxmo_vibrate
+# Usage: sxmo_vibrate <duration_ms> [strength]
+
+DUR="${1:-100}"
+VIB_DIR="/sys/class/leds/vibrator"
+
+# Respect Sxmo's .novibrate toggle unless explicitly forced
+if [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/sxmo/.novibrate" ] && [ "${SXMO_FORCE_VIBRATE:-0}" != "1" ]; then
+	exit 0
+fi
+
+[ -w "$VIB_DIR/duration" ] && [ -w "$VIB_DIR/activate" ] || exit 0
+printf '%s\n' "$DUR" > "$VIB_DIR/duration"
+printf '1\n' > "$VIB_DIR/activate"
