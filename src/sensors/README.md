@@ -4,11 +4,14 @@ Exposes MediaTek kernel sensor drivers to Linux userspace via the FreeDesktop `n
 
 ## Architecture
 
-```text
-Kernel Sensor Ioctls (GSENSOR_IOCTL_*, ALSPS_SET_*, ALSPS_GET_*)
-  └── mtk-sensor-proxy (Rust + zbus daemon)
-        └── D-Bus: net.hadess.SensorProxy
-              └── Accelerometer, Ambient Light (lux), Proximity (near/far)
+```mermaid
+flowchart LR
+    KRN["Kernel Sensor Ioctls (GSENSOR_IOCTL_*, ALSPS_*)"]
+    PROXY["mtk-sensor-proxy (Rust + zbus)"]
+    DBUS["D-Bus: net.hadess.SensorProxy"]
+    APPS["Sxmo Auto-Rotate / Adaptive Brightness"]
+
+    KRN <--> PROXY <--> DBUS <--> APPS
 ```
 
 ## Component

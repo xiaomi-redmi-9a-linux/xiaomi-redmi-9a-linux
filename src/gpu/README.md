@@ -2,6 +2,23 @@
 
 Provides PowerVR GE8320 benchmarking, hardware-accelerated video playback (`droidmedia` + GStreamer), and Vulkan/HWC2 testing.
 
+## Architecture
+
+```mermaid
+flowchart TD
+    PVR["PowerVR GE8320 (pvrsrvkm + DDK 1.13 via libhybris)"]
+    BENCH["gpu_fps_benchmark (EGL/GLES2 + /proc/pvr/status)"]
+    OMX["droidvdec / HIDL OMX + GStreamer"]
+    PLAYER["hwvideo-player-rs (Rust + GTK3)"]
+    HWC["rd_configstore_service + librd-hwc-window.so"]
+    VK["vulkan-hwc-test (VK_KHR_android_surface)"]
+
+    PVR --> BENCH
+    PVR --> OMX --> PLAYER
+    HWC --> VK
+    PVR --> VK
+```
+
 ## Components
 
 - **`gpu_fps_benchmark.c`** → `/usr/local/bin/gpu_fps_benchmark`

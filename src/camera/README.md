@@ -4,12 +4,20 @@ Provides CLI capture and a full-featured Android-style viewfinder app for the Re
 
 ## Architecture
 
-```text
-Kernel ISP/Sensor (/dev/camera-isp, /dev/kd_camera_hw, /dev/MAINAF, /dev/flashlight)
-  └── camerahalserver (32-bit MediaTek Camera Provider @2.4, needs mtk-power-hal + android-graphics-allocator)
-        └── /dev/hwbinder (ICameraProvider@2.4 -> ICameraDevice@3.5 -> ICameraDeviceSession@3.5)
-              ├── camera-capture (CLI: YCbCr_420_888 -> PPM/PGM)
-              └── camera-app (X11 MIT-SHM + Cairo + libpng viewfinder GUI)
+```mermaid
+flowchart TD
+    ISP["Kernel ISP / Sensors (/dev/camera-isp, /dev/kd_camera_hw, /dev/MAINAF, /dev/flashlight)"]
+    PWR["mtk-power-hal (IPower@2.0)"]
+    ALLOC["android-graphics-allocator (IAllocator@2.0)"]
+    HAL["camerahalserver (ICameraProvider@2.4)"]
+    CAP["camera-capture (CLI PPM/PGM)"]
+    APP["camera-app (X11 MIT-SHM + Cairo + libpng)"]
+
+    ISP --> HAL
+    PWR -. required .-> HAL
+    ALLOC -. required .-> HAL
+    HAL -- "ICameraDeviceSession@3.5 (hwbinder + libhybris)" --> CAP
+    HAL -- "ICameraDeviceSession@3.5 (hwbinder + libhybris)" --> APP
 ```
 
 ## Components

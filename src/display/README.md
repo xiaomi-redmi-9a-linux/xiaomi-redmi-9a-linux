@@ -2,6 +2,18 @@
 
 Provides low-level MediaTek framebuffer blanking control for Sxmo screen-off/wake hooks.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    SXMO["Sxmo Lock / Screenoff Hooks"]
+    BLANK["mtk-fb-blank (on / off)"]
+    FB["/dev/fb0 (FBIOBLANK ioctl)"]
+    LCM["MTK LCM Panel + WMT FB Notifier"]
+
+    SXMO --> BLANK -- "FB_BLANK_UNBLANK / POWERDOWN" --> FB --> LCM
+```
+
 ## Component
 
 - **`mtk-fb-blank.c`** → `/usr/local/bin/mtk-fb-blank`

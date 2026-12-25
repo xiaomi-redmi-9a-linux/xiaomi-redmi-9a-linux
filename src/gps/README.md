@@ -4,15 +4,22 @@ Provides MediaTek MT6765 GNSS bring-up, `gpsd` NMEA bridging, and a touch-friend
 
 ## Architecture
 
-```text
-MT6631 GNSS DSP (/dev/stpgps, /dev/gps_emi)
-  └── mnld (32-bit Stock Android 10 + libgnss_prop_shim.so: chipid=0x6765)
-        └── @mtk_mnl2hal / @mtk_hal2mnl (abstract UNIX sockets)
-              └── android.hardware.gnss@2.0-service-mediatek (HIDL)
-                    └── gnss-bridge (64-bit musl + libhybris)
-                          ├── CLI mode (gps-test): stdout NMEA / SV / FIX
-                          └── PTY mode (/dev/ttyGNSS) ──> gpsd (127.0.0.1:2947)
-                                                            └── nav-app (X11/MIT-SHM + Cairo)
+```mermaid
+flowchart TD
+    HW["MT6631 GNSS DSP (/dev/stpgps, /dev/gps_emi)"]
+    SHIM["libgnss_prop_shim.so (chipid=0x6765)"]
+    MNLD["mnld (32-bit Stock Android 10)"]
+    HAL["android.hardware.gnss@2.0-service-mediatek"]
+    BRIDGE["gnss-bridge / gps-test (64-bit musl + libhybris)"]
+    GPSD["gpsd (127.0.0.1:2947)"]
+    NAV["nav-app (X11 MIT-SHM + Cairo)"]
+
+    HW --> MNLD
+    SHIM -. LD_PRELOAD .-> MNLD
+    MNLD <-- "@mtk_mnl2hal / @mtk_hal2mnl" --> HAL
+    HAL -- "IGnss@1.0..2.0 (hwbinder)" --> BRIDGE
+    BRIDGE -- "/dev/ttyGNSS (NMEA-0183)" --> GPSD
+    GPSD -- "TPV / SKY JSON" --> NAV
 ```
 
 ## Components

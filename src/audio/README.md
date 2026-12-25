@@ -4,13 +4,18 @@ Provides 3.5 mm headphone jack auto-switching, the MT6631 FM radio daemon, and t
 
 ## Architecture
 
-```text
-MT6357 PMIC Audio & Accdet (/dev/input/by-path/platform-mt635x-accdet-event)
-  └── sxmo_jackmon ──> sxmo_audio.sh route (headphones / speaker)
+```mermaid
+flowchart LR
+    ACCDET["MT635x Accdet (/dev/input/by-path/platform-mt635x-accdet-event)"]
+    JACK["sxmo_jackmon"]
+    ROUTE["sxmo_audio.sh route (headphones / speaker)"]
 
-MT6631 FM Receiver (/dev/fm) + TinyALSA PCM
-  └── mtk_fm (SUID root daemon, /run/mtk_fm.sock)
-        └── fm_radio_gui (Rust + GTK3 touch UI)
+    FMDEV["MT6631 FM (/dev/fm + TinyALSA PCM)"]
+    FMDAEMON["mtk_fm (SUID daemon, /run/mtk_fm.sock)"]
+    FMGUI["fm_radio_gui (Rust + GTK3)"]
+
+    ACCDET -- "EV_SW (100ms debounce)" --> JACK --> ROUTE
+    FMDEV <--> FMDAEMON <-- "UNIX socket" --> FMGUI
 ```
 
 ## Components
