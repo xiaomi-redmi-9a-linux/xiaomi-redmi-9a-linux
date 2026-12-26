@@ -379,6 +379,17 @@ restored and H.264 still decodes 198 frames for the 6 s 720p probe.
   the patched `libEGL` is **not** installed; the media path uses the
   environment ordering instead.
 
+## Wayland & Multi-Codec Update (2026-12-26)
+
+* **Native C Wayland player (`src/gpu/hwvideo-player-wl.c` → `/usr/local/bin/hwvideo-player-wl`):**
+  * Replaced the Python/PyGObject prototype with a stripped 66 KB native C binary compiled against `gtk+-3.0`, `gstreamer-1.0`, `gstreamer-video-1.0`, and `gstreamer-wayland-1.0`.
+  * Uses `gdk_wayland_display_get_wl_display`, `gst_wl_display_handle_context_new`, `gdk_wayland_window_get_wl_surface`, and `GstVideoOverlay` on `waylandsink`.
+  * Registers `SIGTERM` and `SIGINT` handlers via `g_unix_signal_add()` so the GStreamer pipeline always transitions to `GST_STATE_NULL` before exit, preventing leaked `/dev/vcodec` hardware locks (`VCODEC_LOCKHW failed`) in `media.codec` (`omx@1.0-service`). If an external `SIGKILL` or crash ever leaves `media.codec` wedged, restarting `/usr/local/sbin/hwvideo-omx` clears the lock.
+* **Multi-codec & container support (`play-hwvideo` + `hwvideo-player-wl`):**
+  * Supports **H.264** (`h264parse ! droidvdec`), **H.265/HEVC** (`h265parse ! droidvdec`), **VP8** (`droidvdec`), and **VP9** (`droidvdec`) across `.mp4`/`.m4v`/`.mov` (`qtdemux`) and `.webm`/`.mkv` (`matroskademux`) containers (`--video-codec`, `--container`, `--audio-container`).
+  * `play-hwvideo` requests `avc1`, `vp9`, or `vp09` DASH streams from `yt-dlp` and falls back to `mpv --vo=wlshm` under Wayland when GPU decode is disabled, unsupported, or exits within 5 seconds.
+  * Verified on-device under Sway (`wayland-1`) with H.265 `.mp4`, VP9 `.webm`, and YouTube DASH playback (`OMX.MTK.VIDEO.DECODER.HEVC`, `OMX.MTK.VIDEO.DECODER.VP9`, `OMX.MTK.VIDEO.DECODER.AVC`).
+
 ## Rollback
 
 Originals are in `/root/droidvdec-backup-20261203` with a `README` that lists
