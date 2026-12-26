@@ -44,6 +44,9 @@ start_tether() {
 		exit 1
 	fi
 
+	# Stop MTP File Transfer cleanly before switching to RNDIS
+	/usr/local/bin/usb-mtp stop >/dev/null 2>&1 || true
+
 	# Unbind any stale gadget (e.g. initramfs g1)
 	for g in /sys/kernel/config/usb_gadget/*/UDC; do
 		[ -f "$g" ] && echo "" > "$g" 2>/dev/null || true
