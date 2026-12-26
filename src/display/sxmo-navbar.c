@@ -146,7 +146,11 @@ static void trigger_button(int btn)
 		);
 		break;
 	case BTN_KEYBOARD:
-		run_cmd_async("sxmo_keyboard.sh toggle >/dev/null 2>&1");
+		run_cmd_async(
+			"KEYBOARD=\"${KEYBOARD:-wvkbd-mobintl}\" "
+			"SXMO_WM=\"${SXMO_WM:-sway}\" "
+			"sxmo_keyboard.sh toggle >/dev/null 2>&1"
+		);
 		break;
 	default:
 		break;
