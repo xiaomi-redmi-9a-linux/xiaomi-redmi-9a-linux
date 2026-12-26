@@ -12,8 +12,10 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include <drm/drm_fourcc.h>
 #include <wayland-client.h>
 #include <vulkan/vulkan.h>
+#include "linux-dmabuf-unstable-v1-client-protocol.h"
 
 /* Minimal Android hardware/hwvulkan.h ABI for LP64 */
 typedef struct hw_module_methods_t hw_module_methods_t;
@@ -75,8 +77,10 @@ typedef struct {
 	PFN_vkCreateImage CreateImage;
 	PFN_vkDestroyImage DestroyImage;
 	PFN_vkGetImageMemoryRequirements GetImageMemoryRequirements;
+	PFN_vkGetImageSubresourceLayout GetImageSubresourceLayout;
 	PFN_vkAllocateMemory AllocateMemory;
 	PFN_vkFreeMemory FreeMemory;
+	PFN_vkGetMemoryFdKHR GetMemoryFdKHR;
 	PFN_vkBindImageMemory BindImageMemory;
 	PFN_vkCreateBuffer CreateBuffer;
 	PFN_vkDestroyBuffer DestroyBuffer;
@@ -103,6 +107,7 @@ typedef struct {
 	struct wl_display *dpy;
 	struct wl_surface *surface;
 	struct wl_shm *shm;
+	struct zwp_linux_dmabuf_v1 *dmabuf;
 	struct wl_event_queue *queue;
 } PvrWlSurface;
 
@@ -118,6 +123,7 @@ typedef struct {
 	void *shm_ptr;
 	size_t shm_size;
 	VkCommandBuffer cmd;
+	bool is_dmabuf;
 	bool busy;
 } PvrSwapImage;
 
@@ -178,9 +184,12 @@ static void wl_reg_global(void *data, struct wl_registry *reg,
 			  uint32_t name, const char *iface, uint32_t ver)
 {
 	PvrWlSurface *s = (PvrWlSurface *)data;
-	(void)ver;
 	if (strcmp(iface, wl_shm_interface.name) == 0 && !s->shm) {
 		s->shm = (struct wl_shm *)wl_registry_bind(reg, name, &wl_shm_interface, 1);
+	} else if (strcmp(iface, zwp_linux_dmabuf_v1_interface.name) == 0 && !s->dmabuf && ver >= 2) {
+		uint32_t v = ver >= 3 ? 3 : 2;
+		s->dmabuf = (struct zwp_linux_dmabuf_v1 *)wl_registry_bind(
+			reg, name, &zwp_linux_dmabuf_v1_interface, v);
 	}
 }
 
@@ -256,6 +265,8 @@ static VKAPI_ATTR void VKAPI_CALL pvr_DestroySurfaceKHR(
 	PvrWlSurface *s = (PvrWlSurface *)(uintptr_t)surface;
 	if (!s)
 		return;
+	if (s->dmabuf)
+		zwp_linux_dmabuf_v1_destroy(s->dmabuf);
 	if (s->shm)
 		wl_shm_destroy(s->shm);
 	if (s->queue)
@@ -431,11 +442,99 @@ static VKAPI_ATTR VkResult VKAPI_CALL pvr_CreateSwapchainKHR(
 
 	size_t frame_bytes = (size_t)sc->width * (size_t)sc->height * 4;
 	uint32_t wl_fmt = WL_SHM_FORMAT_ARGB8888;
-	if (pCreateInfo->compositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)
+	uint32_t drm_fmt = DRM_FORMAT_ARGB8888;
+	if (pCreateInfo->compositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) {
 		wl_fmt = WL_SHM_FORMAT_XRGB8888;
+		drm_fmt = DRM_FORMAT_XRGB8888;
+	}
+	bool try_dmabuf = (sc->surf->dmabuf != NULL &&
+			   g_dev.GetMemoryFdKHR != NULL &&
+			   g_dev.GetImageSubresourceLayout != NULL &&
+			   (sc->format == VK_FORMAT_B8G8R8A8_UNORM ||
+			    sc->format == VK_FORMAT_B8G8R8A8_SRGB));
 
 	for (uint32_t i = 0; i < sc->image_count; i++) {
 		PvrSwapImage *im = &sc->images[i];
+
+		if (try_dmabuf) {
+			VkExternalMemoryImageCreateInfo emici = {
+				.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
+				.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+			};
+			VkImageCreateInfo lici = {
+				.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+				.pNext = &emici,
+				.imageType = VK_IMAGE_TYPE_2D,
+				.format = sc->format,
+				.extent = { sc->width, sc->height, 1 },
+				.mipLevels = 1,
+				.arrayLayers = 1,
+				.samples = VK_SAMPLE_COUNT_1_BIT,
+				.tiling = VK_IMAGE_TILING_LINEAR,
+				.usage = pCreateInfo->imageUsage | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+				.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+				.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+			};
+			if (g_dev.CreateImage(device, &lici, NULL, &im->image) == VK_SUCCESS) {
+				VkMemoryRequirements im_req;
+				g_dev.GetImageMemoryRequirements(device, im->image, &im_req);
+				int32_t dev_mt = find_mem_type(&g_dev.mem_props, im_req.memoryTypeBits,
+							       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+				if (dev_mt < 0)
+					dev_mt = find_mem_type(&g_dev.mem_props, im_req.memoryTypeBits, 0);
+				VkExportMemoryAllocateInfo emai = {
+					.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO,
+					.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+				};
+				VkMemoryAllocateInfo im_alloc = {
+					.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+					.pNext = &emai,
+					.allocationSize = im_req.size,
+					.memoryTypeIndex = (uint32_t)dev_mt,
+				};
+				if (g_dev.AllocateMemory(device, &im_alloc, NULL, &im->image_mem) == VK_SUCCESS &&
+				    g_dev.BindImageMemory(device, im->image, im->image_mem, 0) == VK_SUCCESS) {
+					VkImageSubresource sub = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0 };
+					VkSubresourceLayout lay = {0};
+					g_dev.GetImageSubresourceLayout(device, im->image, &sub, &lay);
+					VkMemoryGetFdInfoKHR gfi = {
+						.sType = VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR,
+						.memory = im->image_mem,
+						.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+					};
+					int dmabuf_fd = -1;
+					if (g_dev.GetMemoryFdKHR(device, &gfi, &dmabuf_fd) == VK_SUCCESS && dmabuf_fd >= 0) {
+						struct zwp_linux_buffer_params_v1 *params =
+							zwp_linux_dmabuf_v1_create_params(sc->surf->dmabuf);
+						zwp_linux_buffer_params_v1_add(
+							params, dmabuf_fd, 0,
+							(uint32_t)lay.offset, (uint32_t)lay.rowPitch,
+							0, 0);
+						im->wl_buf = zwp_linux_buffer_params_v1_create_immed(
+							params, (int32_t)sc->width, (int32_t)sc->height,
+							drm_fmt, 0);
+						zwp_linux_buffer_params_v1_destroy(params);
+						close(dmabuf_fd);
+						if (im->wl_buf) {
+							wl_proxy_set_queue((struct wl_proxy *)im->wl_buf, sc->surf->queue);
+							wl_buffer_add_listener(im->wl_buf, &wl_buf_listener, im);
+							im->is_dmabuf = true;
+							continue;
+						}
+					}
+				}
+				/* Cleanup failed dmabuf attempt before falling back to wl_shm */
+				if (im->image && g_dev.DestroyImage) {
+					g_dev.DestroyImage(device, im->image, NULL);
+					im->image = VK_NULL_HANDLE;
+				}
+				if (im->image_mem && g_dev.FreeMemory) {
+					g_dev.FreeMemory(device, im->image_mem, NULL);
+					im->image_mem = VK_NULL_HANDLE;
+				}
+			}
+			try_dmabuf = false;
+		}
 
 		VkImageCreateInfo ici = {
 			.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
@@ -607,6 +706,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL pvr_QueuePresentKHR(
 		if (!sc || idx >= sc->image_count)
 			continue;
 		PvrSwapImage *im = &sc->images[idx];
+
+		if (im->is_dmabuf) {
+			im->busy = true;
+			wl_surface_attach(sc->surf->surface, im->wl_buf, 0, 0);
+			wl_surface_damage_buffer(sc->surf->surface, 0, 0,
+						 (int32_t)sc->width, (int32_t)sc->height);
+			wl_surface_commit(sc->surf->surface);
+			wl_display_flush(sc->surf->dpy);
+			continue;
+		}
 
 		g_dev.ResetCommandBuffer(im->cmd, 0);
 		VkCommandBufferBeginInfo cbbi = {
@@ -808,18 +917,35 @@ static VKAPI_ATTR VkResult VKAPI_CALL pvr_CreateDevice(
 	g_phys_dev = physicalDevice;
 	VkDeviceCreateInfo ci = *pCreateInfo;
 	const char **filtered = NULL;
+	static const char *extra_exts[] = {
+		VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME,
+		VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
+		VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
+	};
+	uint32_t max_exts = ci.enabledExtensionCount + 3;
+	filtered = (const char **)calloc(max_exts, sizeof(char *));
+	uint32_t n = 0;
 	if (ci.enabledExtensionCount > 0 && ci.ppEnabledExtensionNames) {
-		filtered = (const char **)calloc(ci.enabledExtensionCount, sizeof(char *));
-		uint32_t n = 0;
 		for (uint32_t i = 0; i < ci.enabledExtensionCount; i++) {
 			const char *e = ci.ppEnabledExtensionNames[i];
 			if (strcmp(e, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0)
 				continue;
 			filtered[n++] = e;
 		}
-		ci.enabledExtensionCount = n;
-		ci.ppEnabledExtensionNames = filtered;
 	}
+	for (uint32_t k = 0; k < 3; k++) {
+		bool present = false;
+		for (uint32_t j = 0; j < n; j++) {
+			if (strcmp(filtered[j], extra_exts[k]) == 0) {
+				present = true;
+				break;
+			}
+		}
+		if (!present)
+			filtered[n++] = extra_exts[k];
+	}
+	ci.enabledExtensionCount = n;
+	ci.ppEnabledExtensionNames = filtered;
 
 	VkResult res = drv_CreateDevice(physicalDevice, &ci, pAllocator, pDevice);
 	free(filtered);
@@ -840,8 +966,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL pvr_CreateDevice(
 		LOAD_DEV(CreateImage);
 		LOAD_DEV(DestroyImage);
 		LOAD_DEV(GetImageMemoryRequirements);
+		LOAD_DEV(GetImageSubresourceLayout);
 		LOAD_DEV(AllocateMemory);
 		LOAD_DEV(FreeMemory);
+		LOAD_DEV(GetMemoryFdKHR);
 		LOAD_DEV(BindImageMemory);
 		LOAD_DEV(CreateBuffer);
 		LOAD_DEV(DestroyBuffer);
