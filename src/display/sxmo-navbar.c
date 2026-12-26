@@ -210,6 +210,7 @@ static void draw_top_bar(struct bar_surface *bar)
 	wl_surface_attach(bar->surface, buf, 0, 0);
 	wl_surface_damage_buffer(bar->surface, 0, 0, (int32_t)w, (int32_t)h);
 	wl_surface_commit(bar->surface);
+	wl_display_flush(app->display);
 }
 
 static void draw_bottom_bar(struct bar_surface *bar)
@@ -315,6 +316,7 @@ static void draw_bottom_bar(struct bar_surface *bar)
 	wl_surface_attach(bar->surface, buf, 0, 0);
 	wl_surface_damage_buffer(bar->surface, 0, 0, (int32_t)w, (int32_t)h);
 	wl_surface_commit(bar->surface);
+	wl_display_flush(app->display);
 }
 
 static int hit_button(struct navbar_app *app, double x)
@@ -438,8 +440,8 @@ static void touch_up(void *data, struct wl_touch *t, uint32_t serial, uint32_t t
 		     int32_t id)
 {
 	struct navbar_app *app = data;
-	(void)t; (void)serial; (void)time;
-	if (!app->touch_active || id != app->touch_id)
+	(void)t; (void)serial; (void)time; (void)id;
+	if (!app->touch_active)
 		return;
 	int btn = app->active_btn;
 	app->touch_active = false;
