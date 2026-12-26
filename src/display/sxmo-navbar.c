@@ -367,9 +367,16 @@ static void set_bottom_hidden(struct navbar_app *app, bool hidden)
 	if (!bar->layer_surface)
 		return;
 	app->bar_hidden = hidden;
-	uint32_t h = hidden ? 16 : bar->target_height;
+	uint32_t anchor = hidden
+		? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
+		: (ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+		   ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+		   ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+	uint32_t w = hidden ? 260 : 0;
+	uint32_t h = hidden ? 18 : bar->target_height;
 	int32_t ez = app->landscape ? 0 : (int32_t)bar->target_height;
-	zwlr_layer_surface_v1_set_size(bar->layer_surface, 0, h);
+	zwlr_layer_surface_v1_set_anchor(bar->layer_surface, anchor);
+	zwlr_layer_surface_v1_set_size(bar->layer_surface, w, h);
 	zwlr_layer_surface_v1_set_exclusive_zone(bar->layer_surface, ez);
 	wl_surface_commit(bar->surface);
 	wl_display_flush(app->display);
@@ -387,16 +394,15 @@ static void layer_surface_configure(void *data, struct zwlr_layer_surface_v1 *ls
 	bar->configured = true;
 	zwlr_layer_surface_v1_ack_configure(ls, serial);
 
-	bool is_land = (bar->width > 1000);
-	if (bar->is_bottom) {
-		if (is_land != app->landscape) {
-			app->landscape = is_land;
-			app->autohide_at_ms = is_land ? (now_ms() + 3000) : 0;
-			set_bottom_hidden(app, false);
-		}
-		draw_bottom_bar(bar);
-	} else {
-		if (is_land != app->top_landscape) {
+	if (bar->width >= 700) {
+		bool is_land = (bar->width > 1000);
+		if (bar->is_bottom) {
+			if (is_land != app->landscape) {
+				app->landscape = is_land;
+				app->autohide_at_ms = is_land ? (now_ms() + 3000) : 0;
+				set_bottom_hidden(app, false);
+			}
+		} else if (is_land != app->top_landscape) {
 			app->top_landscape = is_land;
 			uint32_t th = is_land ? 1 : bar->target_height;
 			int32_t ez = is_land ? 0 : (int32_t)bar->target_height;
@@ -405,8 +411,11 @@ static void layer_surface_configure(void *data, struct zwlr_layer_surface_v1 *ls
 			wl_surface_commit(bar->surface);
 			wl_display_flush(app->display);
 		}
-		draw_top_bar(bar);
 	}
+	if (bar->is_bottom)
+		draw_bottom_bar(bar);
+	else
+		draw_top_bar(bar);
 }
 
 static void layer_surface_closed(void *data, struct zwlr_layer_surface_v1 *ls)
