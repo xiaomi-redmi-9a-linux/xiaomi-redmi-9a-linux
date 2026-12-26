@@ -229,7 +229,7 @@ static void draw_bottom_bar(struct bar_surface *bar)
 
 	double slot_w = (double)w / (double)BTN_COUNT;
 	double cy = (double)h * 0.5;
-	double r = (h <= 64) ? 9.0 : 12.0;
+	double r = (h >= 72) ? 15.0 : ((h <= 64) ? 9.0 : 12.0);
 
 	for (int i = 0; i < BTN_COUNT; i++) {
 		double cx = slot_w * ((double)i + 0.5);
@@ -547,8 +547,8 @@ static int init_bar(struct navbar_app *app, struct bar_surface *bar,
 
 int main(int argc, char **argv)
 {
-	uint32_t top_h = 38;
-	uint32_t bottom_h = 56;
+	uint32_t top_h = 58;
+	uint32_t bottom_h = 90;
 	const char *env_top = getenv("SXMO_NOTCH_HEIGHT");
 	const char *env_bot = getenv("SXMO_NAVBAR_HEIGHT");
 	if (env_top && atoi(env_top) >= 0)
