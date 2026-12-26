@@ -29,7 +29,7 @@ YOUTUBE_FORMAT='bestvideo[height<=1080][vcodec^=avc1]+bestaudio/bestvideo[height
 # YouTube only serves H.264 and audio as separate DASH streams.  yt-dlp -g
 # prints one URL per selected stream (video first), and both are fed to a
 # single GStreamer pipeline so audio and video share one clock.
-HW_YT_FORMAT='bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[height<=720][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[height<=1080][vcodec^=avc1]+bestaudio/bestvideo[height<=720][vcodec^=avc1]+bestaudio'
+HW_YT_FORMAT='bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[height<=1080][vcodec^=vp9]+bestaudio/bestvideo[height<=1080][vcodec^=vp09]+bestaudio/bestvideo[height<=720][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[height<=720][vcodec^=vp9]+bestaudio/bestvideo[height<=720][vcodec^=vp09]+bestaudio'
 
 HW_MAX_WIDTH=1920
 HW_MAX_HEIGHT=1088
@@ -70,6 +70,9 @@ mpv_fallback() {
 	printf 'play-hwvideo: using mpv fallback\n' >&2
 	# XVideo is smoother on this panel; plain X11 remains as a fallback because
 	# mpv's gpu/x11egl output cannot initialize a GL context on this stack.
+	if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then
+		exec mpv $MPV_AO --vo=wlshm --ytdl-format="$YOUTUBE_FORMAT" "$@"
+	fi
 	if mpv $MPV_AO --vo=xv --ytdl-format="$YOUTUBE_FORMAT" "$@"; then
 		exit 0
 	fi
@@ -135,7 +138,11 @@ hw_audio() {
 }
 
 hw_gui_cmd() {
-	[ -n "${DISPLAY:-}" ] || return 1
+	[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return 1
+	if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ] && [ -x /usr/local/bin/hwvideo-player-wl ]; then
+		printf '%s\n' /usr/local/bin/hwvideo-player-wl
+		return 0
+	fi
 	[ -x "$HW_PLAYER" ] || return 1
 	printf '%s\n' "$HW_PLAYER"
 }
@@ -151,11 +158,15 @@ hw_local() {
 	title=$(basename "$input")
 
 	if hw_gui_cmd >/dev/null 2>&1; then
+		ext_args=""
+		if [ -n "${HW_VIDEO_CODEC:-}" ]; then
+			ext_args="--video-codec $HW_VIDEO_CODEC --container ${HW_CONTAINER:-mp4}"
+		fi
 		if [ "$audio" = yes ]; then
-			hw_run_gui --file "$input" --has-audio \
+			hw_run_gui --file "$input" --has-audio $ext_args \
 				--audio-sink "$AUDIO_SINK" --title "$title" --original "$input"
 		else
-			hw_run_gui --file "$input" --title "$title" --original "$input"
+			hw_run_gui --file "$input" $ext_args --title "$title" --original "$input"
 		fi
 		return $?
 	fi
@@ -184,11 +195,15 @@ hw_url() {
 	title=${3:-YouTube}
 
 	if hw_gui_cmd >/dev/null 2>&1; then
+		ext_args=""
+		if [ -n "${HW_VIDEO_CODEC:-}" ]; then
+			ext_args="--video-codec $HW_VIDEO_CODEC --container ${HW_CONTAINER:-mp4} --audio-container ${HW_AUDIO_CONTAINER:-mp4}"
+		fi
 		if [ -n "$audio_url" ] && [ -n "$AUDIO_SINK" ]; then
-			hw_run_gui --video-url "$video_url" \
+			hw_run_gui --video-url "$video_url" $ext_args \
 				--audio-url "$audio_url" --audio-sink "$AUDIO_SINK" --title "$title" --original "${HW_ORIGINAL_URL:-$video_url}"
 		else
-			hw_run_gui --video-url "$video_url" --title "$title" --original "${HW_ORIGINAL_URL:-$video_url}"
+			hw_run_gui --video-url "$video_url" $ext_args --title "$title" --original "${HW_ORIGINAL_URL:-$video_url}"
 		fi
 		return $?
 	fi
@@ -220,10 +235,28 @@ http://* | https://*)
 	# Resolve the stream URLs before starting the player, so a video without
 	# an H.264 stream falls back to mpv without a failed gst run.
 	HW_ORIGINAL_URL=$1
-	urls=$(yt-dlp -q --no-warnings --no-playlist -f "$HW_YT_FORMAT" -g "$1" 2>/dev/null) || mpv_fallback "$@"
-	video_url=$(printf '%s\n' "$urls" | sed -n 1p)
-	audio_url=$(printf '%s\n' "$urls" | sed -n 2p)
+	yt_out=$(yt-dlp -q --no-warnings --no-playlist -f "$HW_YT_FORMAT" --print "%(requested_formats.0.vcodec)s|%(requested_formats.0.ext)s|%(requested_formats.1.ext)s" -g "$1" 2>/dev/null) || mpv_fallback "$@"
+	meta=$(printf '%s\n' "$yt_out" | sed -n 1p)
+	video_url=$(printf '%s\n' "$yt_out" | sed -n 2p)
+	audio_url=$(printf '%s\n' "$yt_out" | sed -n 3p)
 	[ -n "$video_url" ] || mpv_fallback "$@"
+	vcodec_raw=$(printf '%s' "$meta" | cut -d"|" -f1)
+	vext_raw=$(printf '%s' "$meta" | cut -d"|" -f2)
+	aext_raw=$(printf '%s' "$meta" | cut -d"|" -f3)
+	case "$vcodec_raw" in
+		*vp9*|*vp09*) HW_VIDEO_CODEC=vp9 ;;
+		*vp8*) HW_VIDEO_CODEC=vp8 ;;
+		*hev*|*hvc*|*hevc*) HW_VIDEO_CODEC=hevc ;;
+		*) HW_VIDEO_CODEC=h264 ;;
+	esac
+	case "$vext_raw" in
+		webm|mkv) HW_CONTAINER=$vext_raw ;;
+		*) HW_CONTAINER=mp4 ;;
+	esac
+	case "$aext_raw" in
+		webm|mkv) HW_AUDIO_CONTAINER=$aext_raw ;;
+		*) HW_AUDIO_CONTAINER=mp4 ;;
+	esac
 
 	start=$(date +%s)
 	hw_url "$video_url" "$audio_url" "$1"
@@ -236,7 +269,9 @@ http://* | https://*)
 	hw_ensure_started || mpv_fallback "$@"
 
 	case "$1" in
-	*.mp4 | *.m4v | *.mov | *.MP4 | *.M4V | *.MOV) ;;
+	*.mp4 | *.m4v | *.mov | *.MP4 | *.M4V | *.MOV) HW_CONTAINER=mp4 ;;
+	*.webm | *.WEBM) HW_CONTAINER=webm ;;
+	*.mkv | *.MKV) HW_CONTAINER=mkv ;;
 	*) mpv_fallback "$@" ;;
 	esac
 
@@ -249,7 +284,10 @@ http://* | https://*)
 	width=$(printf '%s\n' "$info" | cut -d, -f2)
 	height=$(printf '%s\n' "$info" | cut -d, -f3)
 
-	[ "$codec" = h264 ] || mpv_fallback "$@"
+	case "$codec" in
+	h264 | hevc | vp8 | vp9) HW_VIDEO_CODEC=$codec ;;
+	*) mpv_fallback "$@" ;;
+	esac
 	[ "$width" -le "$HW_MAX_WIDTH" ] 2>/dev/null || mpv_fallback "$@"
 	[ "$height" -le "$HW_MAX_HEIGHT" ] 2>/dev/null || mpv_fallback "$@"
 

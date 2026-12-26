@@ -25,9 +25,27 @@ def fmt_time(ns):
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
 
 
+def video_chain(codec):
+    c = (codec or "h264").lower()
+    if c in ("hevc", "h265"):
+        return "h265parse ! droidvdec"
+    if c in ("vp8", "vp9"):
+        return "droidvdec"
+    return "h264parse ! droidvdec"
+
+
+def demux_name(container):
+    c = (container or "mp4").lower()
+    if c in ("webm", "mkv", "matroska"):
+        return "matroskademux"
+    return "qtdemux"
+
+
 def build_pipeline(args):
     sink = args.audio_sink or ""
     has_sink = bool(sink)
+    vdec = video_chain(args.video_codec)
+    vdemux = demux_name(args.container)
     if os.environ.get("HWVIDEO_TESTSRC") == "1":
         desc = (
             "videotestsrc is-live=false num-buffers=300 ! "
@@ -41,19 +59,20 @@ def build_pipeline(args):
             )
     elif args.video_url:
         desc = (
-            "souphttpsrc name=vsrc ! qtdemux name=v v.video_0 ! queue ! "
-            "h264parse ! droidvdec ! videoconvert ! "
+            f"souphttpsrc name=vsrc ! {vdemux} name=v v.video_0 ! queue ! "
+            f"{vdec} ! videoconvert ! "
             "waylandsink name=vsink force-aspect-ratio=true sync=true "
         )
         if args.audio_url and has_sink:
+            ademux = demux_name(args.audio_container or args.container)
             desc += (
-                "souphttpsrc name=asrc ! qtdemux name=a a.audio_0 ! queue ! "
+                f"souphttpsrc name=asrc ! {ademux} name=a a.audio_0 ! queue ! "
                 f"decodebin ! audioconvert ! audioresample ! audio/x-raw,rate=48000 ! {sink} sync=true"
             )
     else:
         desc = (
-            "filesrc name=fsrc ! qtdemux name=d d.video_0 ! queue ! "
-            "h264parse ! droidvdec ! videoconvert ! "
+            f"filesrc name=fsrc ! {vdemux} name=d d.video_0 ! queue ! "
+            f"{vdec} ! videoconvert ! "
             "waylandsink name=vsink force-aspect-ratio=true sync=true "
         )
         if args.has_audio and has_sink:
@@ -105,6 +124,9 @@ def main():
     parser.add_argument("--has-audio", action="store_true")
     parser.add_argument("--title", default="Video")
     parser.add_argument("--original")
+    parser.add_argument("--video-codec", default="h264")
+    parser.add_argument("--container", default="mp4")
+    parser.add_argument("--audio-container")
     args = parser.parse_args()
 
     if not args.file and not args.video_url:
