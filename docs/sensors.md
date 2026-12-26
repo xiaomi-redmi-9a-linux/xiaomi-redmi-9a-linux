@@ -99,10 +99,11 @@ rc-service mtk-sensor-proxy restart
 ## 5. Sxmo Integration
 
 ### Adaptive Brightness (`sxmo_adaptivebrightness.sh`)
-Automatically adjusts screen backlight based on the ambient light sensor:
+Automatically adjusts screen backlight based on the ambient light sensor (enabled on autostart via `superctl enable sxmo_adaptivebrightness`):
 ```sh
 superctl start sxmo_adaptivebrightness
 ```
+To preserve battery while locked/screen-off, `overlay/usr/bin/sxmo_adaptivebrightness.sh` stops `monitor-sensor --light` whenever `SXMO_STATE != unlock` (releasing the ALS claim so `mtk-sensor-proxy` drops to 0 wakeups/sec) and restarts it on unlock.
 
 ### Proximity Lock (`sxmo_proximitylock.sh`)
 During calls or screen-off state transitions, turns off display backlight and blocks touchscreen events when an object is near the earpiece.
@@ -115,4 +116,4 @@ if [ -n "$DISPLAY" ] && command -v xinput >/dev/null 2>&1; then
 fi
 export SXMO_TOUCHSCREEN_ID="${SXMO_TOUCHSCREEN_ID:-9}"
 ```
-*Note on Xorg rotation:* Dynamic RandR rotation (`xrandr`) is not supported by `xf86-video-fbdev` at runtime without restarting X; the display operates natively in 720x1600 portrait mode.
+*Note on Xorg rotation:* Dynamic RandR rotation (`xrandr -o left` fails with `BadMatch (RRSetScreenConfig)`) is not supported by the X11 `hwcomposer` / `xf86-video-fbdev` driver at runtime; the display operates natively in 720x1600 portrait mode. Runtime screen rotation requires switching to a Wayland compositor (`sxmo-sway`).

@@ -143,3 +143,17 @@ For authorized security testing with an external USB Wi-Fi adapter, this workspa
 - Runs as root via `doas` launcher
 
 See [`docs/wifi-deauth.md`](./wifi-deauth.md) for details and the AR9271 (`ath9k_htc`) kernel oops fix.
+
+---
+
+## USB RNDIS Ethernet (`rndis0` @ `172.16.42.1/24`)
+
+The MediaTek `musb-hdrc` USB gadget exposes an RNDIS Ethernet interface named **`rndis0`** (not `usb0`).
+
+- **Control script:** [`overlay/usr/local/bin/usb-tether`](../overlay/usr/local/bin/usb-tether) (`start|on`, `stop|off`, `toggle`, `status`)
+  - Creates `/sys/kernel/config/usb_gadget/native-linux` (`0x2717:0xff40`, `functions/rndis.usb0`) if missing, unbinds any stale gadget (such as initramfs `g1`), and binds `musb-hdrc`.
+  - Brings `rndis0` up at **`172.16.42.1/24`** and starts `dnsmasq` (`172.16.42.2`–`172.16.42.20`, `--dhcp-option=3 --dhcp-option=6 --port=0`) so the connected PC receives an IP automatically without overriding its default gateway or DNS.
+- **Boot & Sxmo Toggle:**
+  - OpenRC service [`overlay/etc/init.d/usb-tether`](../overlay/etc/init.d/usb-tether) is enabled in the `default` runlevel (`rc-update add usb-tether default` / `scripts/build-alpine-rootfs.sh`).
+  - Toggleable from **Sxmo Config → USB Ethernet** via [`overlay/etc/doas.d/57-usb-tether.conf`](../overlay/etc/doas.d/57-usb-tether.conf).
+- **Host Access:** Once plugged in, connect over USB with `ssh root@172.16.42.1`.
