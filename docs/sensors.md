@@ -84,9 +84,9 @@ The daemon is located in `src/sensors/mtk-sensor-proxy/`:
 ## 4. Service Configuration (OpenRC)
 
 The daemon is registered as an OpenRC service:
-- Script: `/etc/init.d/mtk-sensor-proxy`
+- Script: `/etc/init.d/mtk-sensor-proxy` (`supervisor="supervise-daemon"`)
 - Runlevel: `default` (`rc-update add mtk-sensor-proxy default`)
-- Dependencies: `need dbus`, `after dbus`
+- Dependencies: `need dbus`, `after dbus udev-settle`
 
 Commands:
 ```sh

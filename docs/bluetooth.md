@@ -83,9 +83,8 @@ MT6631 firmware rejects this command with `Unknown HCI Command` (`0x01`), which 
 * **Binary Size:** **334 KB**
 * **RAM Consumption:** **284 kB resident memory (VmRSS)**, 520 kB virtual size
 * **CPU Consumption:** **0.0%** (blocking `libc::poll(..., -1)` loop with signal self-pipe; zero periodic timer wakeups)
-* **OpenRC Service:** `/etc/init.d/mtk-bt-bridge` (runlevel `default`)
-  * `need mtk-wmt-loader`
-  * `before bluetooth`
+* **OpenRC Services:** `/etc/init.d/mtk-bt-bridge` and `bluetooth` (`bluetoothd`) are both enabled in runlevel `default` (configured in `scripts/build-alpine-rootfs.sh`, with `AutoEnable=false` keeping the radio powered off at boot until toggled)
+  * `mtk-bt-bridge`: `need mtk-wmt-loader`, `before bluetooth`
 
 ---
 

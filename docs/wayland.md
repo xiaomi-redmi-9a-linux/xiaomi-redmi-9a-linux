@@ -36,7 +36,8 @@ Sway runs on `/dev/dri/card0` (`vkms`, configured for `720x1600 @ 60Hz`) with a 
 * **Desktop clock (`sxmo-clock`) & Android-style Navbar (`sxmo-navbar`):**
   * `Xwayland` fails to start because it links against desktop `libGL.so.1` (`xwayland disable` is kept in `~/.config/sxmo/sway`), so `conky` does not run under Sway.
   * Native Wayland `wlr-layer-shell` + `pangocairo` clock ([sxmo-clock.c](../src/display/sxmo-clock.c)) is compiled to `/usr/local/bin/sxmo-clock` and preferred in `sxmo_hook_desktop_widget.sh`.
-  * Native Wayland `wlr-layer-shell` (`LAYER_OVERLAY`) notch spacer + bottom Android-style nav bar ([sxmo-navbar.c](../src/display/sxmo-navbar.c) → `/usr/local/bin/sxmo-navbar`, started by `sxmo_hook_start.sh`): 58px top black notch spacer (pushes `swaybar` below the teardrop notch) and 90px bottom bar (`◀ Back`, `● Home / Context Menu`, `■ Apps Menu`, `⌨ Keyboard`) that stays pinned below `wvkbd-mobintl`.
+  * Native Wayland `wlr-layer-shell` (`LAYER_OVERLAY`) notch spacer + bottom Android-style nav bar ([sxmo-navbar.c](../src/display/sxmo-navbar.c) → `/usr/local/bin/sxmo-navbar`, started by `sxmo_hook_start.sh`): 58px top black notch spacer (pushes `swaybar` below the teardrop notch) and 110px bottom bar (`◀ Back`, `● Home / Context Menu`, `■ Apps Menu`, `⌨ Keyboard`) that stays pinned below `wvkbd-mobintl`. Includes a `$XDG_RUNTIME_DIR/sxmo-navbar.pid` single-instance guard, immediate `wl_display_flush` on commits, a 120 ms `poll()` tap-feedback hold, and a direct `wvkbd-mobintl` toggle.
+  * `sxmo_hook_inputhandler.sh` removes `sxmo_dmenu.sh close` from `uptopedge` so swiping up to scroll `bemenu` doesn't dismiss menus, and `sxmo_hook_start.sh` guards `superctl start dunst` with `pgrep -x dunst` when D-Bus already activated `dunst`.
 
 ---
 

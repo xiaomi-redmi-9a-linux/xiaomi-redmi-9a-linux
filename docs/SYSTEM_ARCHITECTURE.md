@@ -84,7 +84,7 @@ Sway (`1.12-rc3` / `wlroots 0.20.2`) runs natively on `/dev/dri/card0` (`vkms`, 
   - `WLR_BACKENDS=drm,libinput`, `WLR_DRM_DEVICES=/dev/dri/card0`, `WLR_RENDERER=gles2`, `LIBSEAT_BACKEND=seatd`, `KEYBOARD=wvkbd-mobintl`.
 - **Sxmo Wayland UI Components:**
   - `sxmo-clock` (`src/display/sxmo-clock.c`): `wlr-layer-shell` + `pangocairo` desktop clock.
-  - `sxmo-navbar` (`src/display/sxmo-navbar.c`): `wlr-layer-shell` (`LAYER_OVERLAY`) 58px top notch spacer + 90px bottom Android-style nav bar (`◀ Back`, `● Home / Context Menu`, `■ Apps Menu`, `⌨ Keyboard`).
+  - `sxmo-navbar` (`src/display/sxmo-navbar.c`): `wlr-layer-shell` (`LAYER_OVERLAY`) 58px top notch spacer + 110px bottom Android-style nav bar (`◀ Back`, `● Home / Context Menu`, `■ Apps Menu`, `⌨ Keyboard`) with `$XDG_RUNTIME_DIR/sxmo-navbar.pid` single-instance guard, 120 ms `poll()` tap-feedback hold, and direct `wvkbd-mobintl` toggle.
   - `wvkbd-mobintl`: Wayland on-screen keyboard (`-H 480 -L 280 --fn 'Sans 20'`).
   - Scale is set to `1` (`720x1600`) in `~/.config/sxmo/sway` and `/usr/bin/sxmo_deviceprofile_mediatek,MT6765.sh`, with `input type:touch map_to_output Virtual-1`.
 
