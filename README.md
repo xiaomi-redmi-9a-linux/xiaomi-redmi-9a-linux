@@ -27,7 +27,7 @@ Boots directly from an external MicroSD card via native Android fastboot. **Inte
 | **Bluetooth** | ✅ Working | Bluetooth 5.0 (MT6631), native Rust bridge (`mtk-bt-bridge`), BlueZ 5.86, scanning/pairing |
 | **Cellular Modem** | ✅ Working | MT6765 `MD1` LTE (`ccci_fsd`/`rpcd`/`mdinit` + `gsm0710muxd`), `modem-at` CLI, Sxmo Config RF toggle (`AT+CFUN=1/0`) |
 | **Battery & Charging** | ✅ Working | True OCV fuelgauge, monotonic rate limiting, status bar glyph (`󰂉`) & percentage |
-| **USB Networking** | ✅ Working | USB Gadget Ethernet (RNDIS / CDC-NCM / ACM serial console) |
+| **USB Networking & Storage** | ✅ Working | USB RNDIS Ethernet (`rndis0` @ `172.16.42.1` + `dnsmasq`), Android-style MTP File Transfer (`umtprd` + FunctionFS), ACM console, Sxmo Config toggles |
 | **Power Management** | ✅ Working | Runtime CPU hotplug (7 cores off on screenoff, 900 MHz clamp, instant 8-core wake), autosuspend/s2idle disabled, display/touchscreen sleep |
 | **Clock & Timezone** | ✅ Working | Asia/Kolkata (IST) with 12-hour AM/PM status bar & lockscreen widget |
 | **Internal Storage** | 🛡️ Protected | Never touched; system runs entirely from MicroSD (`/dev/mmcblk1p1`) |

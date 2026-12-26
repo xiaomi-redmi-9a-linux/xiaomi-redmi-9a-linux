@@ -157,3 +157,17 @@ The MediaTek `musb-hdrc` USB gadget exposes an RNDIS Ethernet interface named **
   - OpenRC service [`overlay/etc/init.d/usb-tether`](../overlay/etc/init.d/usb-tether) is enabled in the `default` runlevel (`rc-update add usb-tether default` / `scripts/build-alpine-rootfs.sh`).
   - Toggleable from **Sxmo Config → USB Ethernet** via [`overlay/etc/doas.d/57-usb-tether.conf`](../overlay/etc/doas.d/57-usb-tether.conf).
 - **Host Access:** Once plugged in, connect over USB with `ssh root@172.16.42.1`.
+- **Mutual Exclusion:** Enabling `usb-tether` automatically stops `usb-mtp` if active.
+
+---
+
+## Android-Style USB Storage (MTP)
+
+Provides simultaneous phone + PC access to `/home/user` (`"Internal Storage"`) over USB using **FunctionFS** + **`uMTPrd`**.
+
+- **Kernel Requirement:** `CONFIG_USB_CONFIGFS_F_FS=y` (`CONFIG_USB_F_FS=y`) in `kernel_xiaomi_blossom_linux/arch/arm64/configs/blossom_linux_defconfig`.
+- **Responder & Config:** `/usr/local/bin/umtprd` (`aarch64` `musl` binary) configured via [`overlay/etc/umtprd/umtprd.conf`](../overlay/etc/umtprd/umtprd.conf) (`storage "/home/user" "Internal Storage" "rw"`, `uid=1000`, `gid=1000`, `usb_vendor_id 0x2717`, `usb_product_id 0xff48`).
+- **Control & Toggle:** [`overlay/usr/local/bin/usb-mtp`](../overlay/usr/local/bin/usb-mtp) (`start|on`, `stop|off`, `toggle`, `status`), [`overlay/etc/doas.d/58-usb-mtp.conf`](../overlay/etc/doas.d/58-usb-mtp.conf), and **Sxmo Config → USB Storage (MTP)**.
+  - Reuses `/sys/kernel/config/usb_gadget/native-linux` (MediaTek's `configfs` only allows one gadget directory) and creates `functions/ffs.mtp` before checking/mounting `functionfs` at `/dev/ffs-mtp`.
+  - Automatically stops `usb-tether` when enabled; toggling MTP off via Sxmo re-enables `usb-tether`.
+  - `usb-mtp status` checks the `configs/c.1/ffs.mtp` symlink and non-empty `UDC` (compatible with `/proc` `hidepid=2` for non-root Sxmo menus).
