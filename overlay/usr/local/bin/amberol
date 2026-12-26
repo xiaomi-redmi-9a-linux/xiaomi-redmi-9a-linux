@@ -1,0 +1,5 @@
+#!/bin/sh
+export GDK_GL=disable
+export GSK_RENDERER=cairo
+export LD_PRELOAD=/usr/local/lib/libglx_stub.so
+exec /usr/bin/amberol "$@"
