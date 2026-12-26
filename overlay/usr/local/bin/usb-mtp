@@ -2,22 +2,18 @@
 # Manage Android-style USB MTP File Transfer (FunctionFS + umtprd)
 set -e
 
-GADGET="/sys/kernel/config/usb_gadget/native-linux-mtp"
+GADGET="/sys/kernel/config/usb_gadget/native-linux"
 FFS_DIR="/dev/ffs-mtp"
 PIDFILE="/run/umtprd.pid"
 
 is_enabled() {
-	[ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null && [ -s "$GADGET/UDC" ]
+	[ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null && [ -L "$GADGET/configs/c.1/ffs.mtp" ]
 }
 
 start_mtp() {
 	UDC=$(ls /sys/class/udc 2>/dev/null | head -n 1)
 	if [ -z "$UDC" ]; then
 		echo "Error: UDC not found." >&2
-		exit 1
-	fi
-	if ! grep -qw functionfs /proc/filesystems 2>/dev/null; then
-		echo "Error: FunctionFS not in kernel (flash updated boot-linux.img first)." >&2
 		exit 1
 	fi
 
@@ -41,6 +37,11 @@ start_mtp() {
 	echo "Redmi 9A" > "$GADGET/strings/0x409/product"
 	echo "MTP" > "$GADGET/configs/c.1/strings/0x409/configuration"
 	ln -sf "$GADGET/functions/ffs.mtp" "$GADGET/configs/c.1/ffs.mtp" 2>/dev/null || true
+
+	if ! grep -qw functionfs /proc/filesystems 2>/dev/null; then
+		echo "Error: FunctionFS not in kernel (flash updated boot-linux.img first)." >&2
+		exit 1
+	fi
 
 	mkdir -p "$FFS_DIR"
 	if ! mountpoint -q "$FFS_DIR" 2>/dev/null; then
