@@ -198,6 +198,7 @@ The generated boot image will be located at `out/boot-linux.img`.
 
 For in-depth hardware architecture and driver implementation details, refer to the technical documents in [`docs/`](docs/):
 
+* **[System Architecture](docs/SYSTEM_ARCHITECTURE.md):** End-to-end architecture covering boot/initramfs, `vkms` zero-copy `DISP_OVL` scanout, Sway/Wayland, `libhybris` PowerVR GPU/Vulkan, `droidvdec` media, HAL/HIDL services, and subsystem layout.
 * **[Audio Subsystem & Jack Detection](docs/audio.md):** MT6357 PMIC DAC switching, WirePlumber S16LE format locking, ALSA DL2 DMA routing, and `sxmo_jackmon` daemon.
 * **[Display & Power Management](docs/display-power.md):** MediaTek framebuffer blanking (`mtk-fb-blank`), Bonsai button debounce, and kernel LCM suspend handling.
 * **[Wi-Fi & Network Tracking](docs/network.md):** `nl80211` netlink `nmcli` bridge, RSSI signal quality math, and `wpa_supplicant` management.
