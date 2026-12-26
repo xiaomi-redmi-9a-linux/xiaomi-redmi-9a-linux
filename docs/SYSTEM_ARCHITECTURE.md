@@ -84,8 +84,9 @@ Sway (`1.12-rc3` / `wlroots 0.20.2`) runs natively on `/dev/dri/card0` (`vkms`, 
   - `WLR_BACKENDS=drm,libinput`, `WLR_DRM_DEVICES=/dev/dri/card0`, `WLR_RENDERER=gles2`, `LIBSEAT_BACKEND=seatd`, `KEYBOARD=wvkbd-mobintl`.
 - **Sxmo Wayland UI Components:**
   - `sxmo-clock` (`src/display/sxmo-clock.c`): `wlr-layer-shell` + `pangocairo` desktop clock.
-  - `wvkbd-mobintl`: Wayland on-screen keyboard.
-  - Scale is set to `1` (`720x1600`) in `/usr/bin/sxmo_deviceprofile_mediatek,MT6765.sh`.
+  - `sxmo-navbar` (`src/display/sxmo-navbar.c`): `wlr-layer-shell` (`LAYER_OVERLAY`) 58px top notch spacer + 90px bottom Android-style nav bar (`◀ Back`, `● Home / Context Menu`, `■ Apps Menu`, `⌨ Keyboard`).
+  - `wvkbd-mobintl`: Wayland on-screen keyboard (`-H 480 -L 280 --fn 'Sans 20'`).
+  - Scale is set to `1` (`720x1600`) in `~/.config/sxmo/sway` and `/usr/bin/sxmo_deviceprofile_mediatek,MT6765.sh`, with `input type:touch map_to_output Virtual-1`.
 
 ---
 
@@ -97,7 +98,7 @@ Sway (`1.12-rc3` / `wlroots 0.20.2`) runs natively on `/dev/dri/card0` (`vkms`, 
   - `libhybris/hybris/glesv2/glesv2.c` appends `GL_EXT_unpack_subimage`.
   - `eglplatform_wayland.so` binds `zwp_linux_dmabuf_v1` when `android_wlegl` is absent, allocating `LINEAR` `gralloc` buffers and passing `handle->data[1]` (`/dmabuf:`) to `zwp_linux_dmabuf_v1_create_params` → `create_immed`.
 - **Vulkan ICD (`src/gpu/pvr-vk-icd.c` → `/usr/lib/libhybris-pvr-icd.so`):**
-  - Minimal Khronos ICD bridge opening `/vendor/lib64/hw/vulkan.mt6765.so` (`hwvulkan_device_t`) via `libhardware.so.2`, registered in `/usr/share/vulkan/icd.d/redmi9a-pvr.json`.
+  - Khronos ICD bridge opening `/vendor/lib64/hw/vulkan.mt6765.so` (`hwvulkan_device_t`) via `libhardware.so.2`, with zero-copy `zwp_linux_dmabuf_v1` WSI (`VK_KHR_surface`, `VK_KHR_wayland_surface`, `VK_KHR_swapchain`) and a Vulkan 1.2 feature/timeline-semaphore shim (`mpv --vo=gpu --gpu-api=vulkan`, `vkcube -m wayland`).
 
 ---
 
@@ -109,7 +110,7 @@ Sway (`1.12-rc3` / `wlroots 0.20.2`) runs natively on `/dev/dri/card0` (`vkms`, 
   - Supports **H.264** (`h264parse ! droidvdec`), **H.265/HEVC** (`h265parse ! droidvdec`), **VP8** (`droidvdec`), and **VP9** (`droidvdec`) across `.mp4`/`.m4v`/`.mov` (`qtdemux`) and `.webm`/`.mkv` (`matroskademux`).
   - Installs `SIGTERM`/`SIGINT` handlers (`g_unix_signal_add`) to transition the pipeline to `GST_STATE_NULL` on exit so `/dev/vcodec` locks (`VCODEC_LOCKHW`) are not leaked in `media.codec`.
 - **Wrapper (`overlay/usr/local/bin/play-hwvideo`):**
-  - Probes local files (`ffprobe`) or resolves YouTube DASH streams (`yt-dlp`, `avc1`/`vp9`/`vp09`), selects `pulsesink` (never raw ALSA), and falls back to `mpv --vo=wlshm` for unsupported codecs/containers, seeking (`Open in mpv`), or early (<5s) exits.
+  - Probes local files (`ffprobe`) or resolves YouTube DASH streams (`yt-dlp`, `avc1`/`vp9`/`vp09`), selects `pulsesink` (never raw ALSA), and falls back to `mpv --vo=gpu --gpu-api=vulkan` (with `--vo=wlshm` secondary fallback) for unsupported codecs/containers, seeking (`Open in mpv` / `HWVIDEO_FORCE_GPU=0`), or early (<5s) exits.
 
 ---
 
