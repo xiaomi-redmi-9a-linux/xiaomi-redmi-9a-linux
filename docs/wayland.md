@@ -44,7 +44,10 @@ Sway runs on `/dev/dri/card0` (`vkms`, configured for `720x1600 @ 60Hz`) with a 
   * `libhybris/hybris/egl/egl.c` exposes `EGL_EXT_platform_device` (`eglQueryDevicesEXT`, `eglQueryDeviceStringEXT`, `eglQueryDisplayAttribEXT`, `EGL_PLATFORM_DEVICE_EXT`) and falls back to `eglGetProcAddress` for `eglCreateImageKHR` / `eglDestroyImageKHR` / `glEGLImageTargetTexture2DOES` / `glEGLImageTargetRenderbufferStorageOES`.
   * `libhybris/hybris/glesv2/glesv2.c` appends `GL_EXT_unpack_subimage` to `glGetString(GL_EXTENSIONS)` (PowerVR ES 3.2 supports `GL_UNPACK_ROW_LENGTH` / `SKIP_*` in core).
   * Unmodified Alpine `sway` / `wlroots0.20` (`0.20.2-r0`) creates the `PowerVR Rogue GE8320` GLES2 renderer (`OpenGL ES 3.2 build 1.13@5776728`) and renders into `GBM` `XR24` DMA-BUF FBOs.
-* **Wayland GLES2 clients (`es2gears_wayland`):** `eglplatform_wayland.so` fails with `android_wlegl_interface: symbol not found` (and `wlroots` does not implement `android_wlegl`).
+* **Wayland GLES2 clients (`es2gears_wayland`, Working):**
+  * `eglplatform_wayland.so` (`eglplatform_wayland.cpp`, `wayland_window.cpp`, `wayland_window_common.cpp`) binds `zwp_linux_dmabuf_v1` when `android_wlegl` is not advertised by the compositor.
+  * Allocates `LINEAR` `gralloc` buffers (`GRALLOC_USAGE_SW_READ_OFTEN`) and passes `handle->data[1]` (`/dmabuf:`, since `handle->data[0]` is `anon_inode:gralloc_extra` on MT6765 Android 16) to `zwp_linux_dmabuf_v1_create_params` → `create_immed`.
+  * Verified `es2gears_wayland` (`EGL_PLATFORM=wayland HYBRIS_EGLPLATFORM=wayland`) renders on PowerVR GE8320 (`EGL 1.4 build 1.13@5776728`) with exact RGB colors inside Sway.
 * **Vulkan (`vulkan-loader-1.4.347` + `redmi9a-pvr.json`):**
   * **Working:** Built a minimal Khronos ICD bridge ([pvr-vk-icd.c](../src/gpu/pvr-vk-icd.c) → `/usr/lib/libhybris-pvr-icd.so`) that opens `/vendor/lib64/hw/vulkan.mt6765.so` (`hwvulkan_device_t`) directly via `libhardware.so.2` (`hw_get_module("vulkan", ...)`) and exports `vk_icdNegotiateLoaderICDInterfaceVersion` + `vk_icdGetInstanceProcAddr` (avoiding the Android loader dispatch conflict).
   * Updated `/usr/share/vulkan/icd.d/redmi9a-pvr.json` to point to `/usr/lib/libhybris-pvr-icd.so`. Both `vulkaninfo` (exit 0, `PowerVR Rogue GE8320`, `1.13@5776728`) and `fastfetch` run cleanly with no environment overrides.
