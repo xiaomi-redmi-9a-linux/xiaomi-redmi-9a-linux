@@ -17,6 +17,7 @@ fi
 # "GPU video playback" in Sxmo Config to use the MTK hardware decoder
 # (droidvdec) via the Rust/GTK player.  HWVIDEO_FORCE_GPU=1 overrides.
 hw_gpu_enabled() {
+	[ "${HWVIDEO_FORCE_GPU:-}" = 0 ] && return 1
 	[ "${HWVIDEO_FORCE_GPU:-}" = 1 ] && return 0
 	[ -e "${XDG_CACHE_HOME:-${HOME:-}/.cache}/sxmo/sxmo.gpuvideo" ]
 }
