@@ -529,7 +529,7 @@ static int init_bar(struct navbar_app *app, struct bar_surface *bar,
 
 	bar->layer_surface = zwlr_layer_shell_v1_get_layer_surface(
 		app->layer_shell, bar->surface, NULL,
-		ZWLR_LAYER_SHELL_V1_LAYER_TOP,
+		ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,
 		is_bottom ? "sxmo-navbar" : "sxmo-notch");
 	if (!bar->layer_surface)
 		return -1;
