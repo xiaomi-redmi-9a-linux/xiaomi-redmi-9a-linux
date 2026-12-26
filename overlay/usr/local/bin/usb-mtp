@@ -1,0 +1,108 @@
+#!/bin/sh
+# Manage Android-style USB MTP File Transfer (FunctionFS + umtprd)
+set -e
+
+GADGET="/sys/kernel/config/usb_gadget/native-linux-mtp"
+FFS_DIR="/dev/ffs-mtp"
+PIDFILE="/run/umtprd.pid"
+
+is_enabled() {
+	[ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null && [ -s "$GADGET/UDC" ]
+}
+
+start_mtp() {
+	UDC=$(ls /sys/class/udc 2>/dev/null | head -n 1)
+	if [ -z "$UDC" ]; then
+		echo "Error: UDC not found." >&2
+		exit 1
+	fi
+	if ! grep -qw functionfs /proc/filesystems 2>/dev/null; then
+		echo "Error: FunctionFS not in kernel (flash updated boot-linux.img first)." >&2
+		exit 1
+	fi
+
+	# Stop RNDIS USB Ethernet cleanly before switching to MTP
+	/usr/local/bin/usb-tether stop >/dev/null 2>&1 || true
+
+	if ! mountpoint -q /sys/kernel/config 2>/dev/null; then
+		mount -t configfs none /sys/kernel/config 2>/dev/null || true
+	fi
+	for g in /sys/kernel/config/usb_gadget/*/UDC; do
+		[ -f "$g" ] && echo "" > "$g" 2>/dev/null || true
+	done
+	sleep 0.2
+
+	mkdir -p "$GADGET/strings/0x409" "$GADGET/configs/c.1/strings/0x409" "$GADGET/functions/ffs.mtp"
+	echo "0x2717" > "$GADGET/idVendor"
+	echo "0xff48" > "$GADGET/idProduct"
+	echo "0x0200" > "$GADGET/bcdDevice"
+	echo "0x0200" > "$GADGET/bcdUSB"
+	echo "Xiaomi" > "$GADGET/strings/0x409/manufacturer"
+	echo "Redmi 9A" > "$GADGET/strings/0x409/product"
+	echo "MTP" > "$GADGET/configs/c.1/strings/0x409/configuration"
+	ln -sf "$GADGET/functions/ffs.mtp" "$GADGET/configs/c.1/ffs.mtp" 2>/dev/null || true
+
+	mkdir -p "$FFS_DIR"
+	if ! mountpoint -q "$FFS_DIR" 2>/dev/null; then
+		mount -t functionfs mtp "$FFS_DIR"
+	fi
+
+	if [ -f "$PIDFILE" ]; then
+		kill "$(cat "$PIDFILE")" 2>/dev/null || true
+		rm -f "$PIDFILE"
+	fi
+
+	/usr/local/bin/umtprd >/dev/null 2>&1 &
+	echo $! > "$PIDFILE"
+
+	# Wait for umtprd to write FunctionFS descriptors to ep0
+	i=0
+	while [ $i -lt 30 ] && [ ! -e "$FFS_DIR/ep1" ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+
+	echo "$UDC" > "$GADGET/UDC"
+	echo "USB Storage (MTP) enabled (/home/user)"
+}
+
+stop_mtp() {
+	if [ -d "$GADGET" ]; then
+		echo "" > "$GADGET/UDC" 2>/dev/null || true
+		rm -f "$GADGET/configs/c.1/ffs.mtp" 2>/dev/null || true
+	fi
+	if [ -f "$PIDFILE" ]; then
+		kill "$(cat "$PIDFILE")" 2>/dev/null || true
+		rm -f "$PIDFILE"
+	fi
+	if mountpoint -q "$FFS_DIR" 2>/dev/null; then
+		umount "$FFS_DIR" 2>/dev/null || true
+	fi
+	echo "USB Storage (MTP) disabled"
+}
+
+case "${1:-status}" in
+	start|on|enable) start_mtp ;;
+	stop|off|disable) stop_mtp ;;
+	toggle)
+		if is_enabled; then
+			stop_mtp
+			/usr/local/bin/usb-tether start >/dev/null 2>&1 || true
+		else
+			start_mtp
+		fi
+		;;
+	status)
+		if is_enabled; then
+			echo "USB Storage (MTP) is ENABLED"
+			exit 0
+		else
+			echo "USB Storage (MTP) is DISABLED"
+			exit 1
+		fi
+		;;
+	*)
+		echo "Usage: $0 {on|off|toggle|status}" >&2
+		exit 1
+		;;
+esac
