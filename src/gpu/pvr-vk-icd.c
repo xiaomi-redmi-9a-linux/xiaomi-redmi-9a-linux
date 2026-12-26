@@ -710,8 +710,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL pvr_QueuePresentKHR(
 		if (im->is_dmabuf) {
 			im->busy = true;
 			wl_surface_attach(sc->surf->surface, im->wl_buf, 0, 0);
-			wl_surface_damage_buffer(sc->surf->surface, 0, 0,
-						 (int32_t)sc->width, (int32_t)sc->height);
+			wl_surface_damage(sc->surf->surface, 0, 0,
+					  (int32_t)sc->width, (int32_t)sc->height);
 			wl_surface_commit(sc->surf->surface);
 			wl_display_flush(sc->surf->dpy);
 			continue;
@@ -781,8 +781,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL pvr_QueuePresentKHR(
 		memcpy(im->shm_ptr, im->staging_ptr, im->shm_size);
 		im->busy = true;
 		wl_surface_attach(sc->surf->surface, im->wl_buf, 0, 0);
-		wl_surface_damage_buffer(sc->surf->surface, 0, 0,
-					 (int32_t)sc->width, (int32_t)sc->height);
+		wl_surface_damage(sc->surf->surface, 0, 0,
+				  (int32_t)sc->width, (int32_t)sc->height);
 		wl_surface_commit(sc->surf->surface);
 		wl_display_flush(sc->surf->dpy);
 	}
