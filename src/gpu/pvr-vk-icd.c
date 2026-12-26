@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <drm/drm_fourcc.h>
@@ -64,6 +65,9 @@ static VkPhysicalDevice g_phys_dev = VK_NULL_HANDLE;
 static PFN_vkGetDeviceProcAddr drv_GetDeviceProcAddr = NULL;
 static PFN_vkEnumerateDeviceExtensionProperties drv_EnumerateDeviceExtensionProperties = NULL;
 static PFN_vkCreateDevice drv_CreateDevice = NULL;
+static PFN_vkGetPhysicalDeviceProperties drv_GetPhysicalDeviceProperties = NULL;
+static PFN_vkGetPhysicalDeviceProperties2 drv_GetPhysicalDeviceProperties2 = NULL;
+static PFN_vkGetPhysicalDeviceFeatures2 drv_GetPhysicalDeviceFeatures2 = NULL;
 static PFN_vkGetPhysicalDeviceMemoryProperties drv_GetPhysicalDeviceMemoryProperties = NULL;
 static PFN_vkGetPhysicalDeviceQueueFamilyProperties drv_GetPhysicalDeviceQueueFamilyProperties = NULL;
 
@@ -99,9 +103,274 @@ typedef struct {
 	PFN_vkCmdCopyImageToBuffer CmdCopyImageToBuffer;
 	PFN_vkQueueSubmit QueueSubmit;
 	PFN_vkQueueWaitIdle QueueWaitIdle;
+	PFN_vkCreateSemaphore CreateSemaphore;
+	PFN_vkDestroySemaphore DestroySemaphore;
 } PvrDeviceCtx;
 
 static PvrDeviceCtx g_dev;
+
+/* --- Timeline Semaphore Emulation (Vulkan 1.2 core) --- */
+#define MAX_TIMELINE_SEMS 256
+#define TL_MAGIC 0x544C53454D3132ULL
+
+typedef struct {
+	uint64_t magic;
+	uint64_t value;
+	pthread_mutex_t mu;
+	pthread_cond_t cv;
+	bool in_use;
+} PvrTimelineSem;
+
+static PvrTimelineSem g_tl_sems[MAX_TIMELINE_SEMS];
+static pthread_mutex_t g_tl_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static PvrTimelineSem *tl_from_handle(VkSemaphore sem)
+{
+	uintptr_t raw = (uintptr_t)sem;
+	for (int i = 0; i < MAX_TIMELINE_SEMS; i++) {
+		if (g_tl_sems[i].in_use && (uintptr_t)&g_tl_sems[i] == raw)
+			return &g_tl_sems[i];
+	}
+	return NULL;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL pvr_CreateSemaphore(
+	VkDevice device,
+	const VkSemaphoreCreateInfo *pCreateInfo,
+	const VkAllocationCallbacks *pAllocator,
+	VkSemaphore *pSemaphore)
+{
+	if (!pCreateInfo || !pSemaphore)
+		return VK_ERROR_INITIALIZATION_FAILED;
+
+	const VkSemaphoreTypeCreateInfo *tci = NULL;
+	for (const VkBaseInStructure *st = (const VkBaseInStructure *)pCreateInfo->pNext;
+	     st; st = st->pNext) {
+		if (st->sType == VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO) {
+			tci = (const VkSemaphoreTypeCreateInfo *)st;
+			break;
+		}
+	}
+
+	if (tci && tci->semaphoreType == VK_SEMAPHORE_TYPE_TIMELINE) {
+		pthread_mutex_lock(&g_tl_lock);
+		for (int i = 0; i < MAX_TIMELINE_SEMS; i++) {
+			if (!g_tl_sems[i].in_use) {
+				g_tl_sems[i].in_use = true;
+				g_tl_sems[i].magic = TL_MAGIC;
+				g_tl_sems[i].value = tci->initialValue;
+				pthread_mutex_init(&g_tl_sems[i].mu, NULL);
+				pthread_cond_init(&g_tl_sems[i].cv, NULL);
+				*pSemaphore = (VkSemaphore)(uintptr_t)&g_tl_sems[i];
+				pthread_mutex_unlock(&g_tl_lock);
+				return VK_SUCCESS;
+			}
+		}
+		pthread_mutex_unlock(&g_tl_lock);
+		return VK_ERROR_OUT_OF_HOST_MEMORY;
+	}
+
+	return g_dev.CreateSemaphore(device, pCreateInfo, pAllocator, pSemaphore);
+}
+
+static VKAPI_ATTR void VKAPI_CALL pvr_DestroySemaphore(
+	VkDevice device,
+	VkSemaphore semaphore,
+	const VkAllocationCallbacks *pAllocator)
+{
+	PvrTimelineSem *ts = tl_from_handle(semaphore);
+	if (ts) {
+		pthread_mutex_lock(&g_tl_lock);
+		pthread_cond_destroy(&ts->cv);
+		pthread_mutex_destroy(&ts->mu);
+		ts->in_use = false;
+		pthread_mutex_unlock(&g_tl_lock);
+		return;
+	}
+	if (g_dev.DestroySemaphore)
+		g_dev.DestroySemaphore(device, semaphore, pAllocator);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL pvr_GetSemaphoreCounterValue(
+	VkDevice device,
+	VkSemaphore semaphore,
+	uint64_t *pValue)
+{
+	(void)device;
+	PvrTimelineSem *ts = tl_from_handle(semaphore);
+	if (!ts || !pValue)
+		return VK_ERROR_INITIALIZATION_FAILED;
+	pthread_mutex_lock(&ts->mu);
+	*pValue = ts->value;
+	pthread_mutex_unlock(&ts->mu);
+	return VK_SUCCESS;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL pvr_SignalSemaphore(
+	VkDevice device,
+	const VkSemaphoreSignalInfo *pSignalInfo)
+{
+	(void)device;
+	if (!pSignalInfo)
+		return VK_ERROR_INITIALIZATION_FAILED;
+	PvrTimelineSem *ts = tl_from_handle(pSignalInfo->semaphore);
+	if (!ts)
+		return VK_SUCCESS;
+	pthread_mutex_lock(&ts->mu);
+	if (pSignalInfo->value > ts->value)
+		ts->value = pSignalInfo->value;
+	pthread_cond_broadcast(&ts->cv);
+	pthread_mutex_unlock(&ts->mu);
+	return VK_SUCCESS;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL pvr_WaitSemaphores(
+	VkDevice device,
+	const VkSemaphoreWaitInfo *pWaitInfo,
+	uint64_t timeout)
+{
+	(void)device;
+	if (!pWaitInfo)
+		return VK_ERROR_INITIALIZATION_FAILED;
+	for (uint32_t i = 0; i < pWaitInfo->semaphoreCount; i++) {
+		PvrTimelineSem *ts = tl_from_handle(pWaitInfo->pSemaphores[i]);
+		if (!ts)
+			continue;
+		uint64_t target = pWaitInfo->pValues ? pWaitInfo->pValues[i] : 0;
+		pthread_mutex_lock(&ts->mu);
+		if (timeout == 0 && ts->value < target) {
+			pthread_mutex_unlock(&ts->mu);
+			return VK_TIMEOUT;
+		}
+		while (ts->value < target) {
+			if (timeout == UINT64_MAX) {
+				pthread_cond_wait(&ts->cv, &ts->mu);
+			} else {
+				struct timespec absts;
+				clock_gettime(CLOCK_REALTIME, &absts);
+				uint64_t ns = absts.tv_nsec + (timeout % 1000000000ULL);
+				absts.tv_sec += (time_t)(timeout / 1000000000ULL + ns / 1000000000ULL);
+				absts.tv_nsec = (long)(ns % 1000000000ULL);
+				if (pthread_cond_timedwait(&ts->cv, &ts->mu, &absts) == ETIMEDOUT &&
+				    ts->value < target) {
+					pthread_mutex_unlock(&ts->mu);
+					return VK_TIMEOUT;
+				}
+			}
+		}
+		pthread_mutex_unlock(&ts->mu);
+	}
+	return VK_SUCCESS;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL pvr_QueueSubmit(
+	VkQueue queue,
+	uint32_t submitCount,
+	const VkSubmitInfo *pSubmits,
+	VkFence fence)
+{
+	if (submitCount == 0 || !pSubmits)
+		return g_dev.QueueSubmit(queue, submitCount, pSubmits, fence);
+
+	bool has_tl = false;
+	for (uint32_t i = 0; i < submitCount; i++) {
+		for (const VkBaseInStructure *st = (const VkBaseInStructure *)pSubmits[i].pNext;
+		     st; st = st->pNext) {
+			if (st->sType == VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO) {
+				has_tl = true;
+				break;
+			}
+		}
+		for (uint32_t j = 0; j < pSubmits[i].waitSemaphoreCount && !has_tl; j++) {
+			if (tl_from_handle(pSubmits[i].pWaitSemaphores[j]))
+				has_tl = true;
+		}
+		for (uint32_t j = 0; j < pSubmits[i].signalSemaphoreCount && !has_tl; j++) {
+			if (tl_from_handle(pSubmits[i].pSignalSemaphores[j]))
+				has_tl = true;
+		}
+	}
+
+	if (!has_tl)
+		return g_dev.QueueSubmit(queue, submitCount, pSubmits, fence);
+
+	VkResult last_res = VK_SUCCESS;
+	for (uint32_t i = 0; i < submitCount; i++) {
+		const VkTimelineSemaphoreSubmitInfo *tli = NULL;
+		for (const VkBaseInStructure *st = (const VkBaseInStructure *)pSubmits[i].pNext;
+		     st; st = st->pNext) {
+			if (st->sType == VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO) {
+				tli = (const VkTimelineSemaphoreSubmitInfo *)st;
+				break;
+			}
+		}
+
+		VkSubmitInfo si = pSubmits[i];
+		si.pNext = NULL;
+
+		VkSemaphore wait_sems[32];
+		VkPipelineStageFlags wait_stages[32];
+		uint32_t wc = 0;
+		for (uint32_t j = 0; j < pSubmits[i].waitSemaphoreCount; j++) {
+			PvrTimelineSem *ts = tl_from_handle(pSubmits[i].pWaitSemaphores[j]);
+			if (ts) {
+				uint64_t val = (tli && tli->pWaitSemaphoreValues &&
+						j < tli->waitSemaphoreValueCount)
+					       ? tli->pWaitSemaphoreValues[j] : 0;
+				pthread_mutex_lock(&ts->mu);
+				while (ts->value < val)
+					pthread_cond_wait(&ts->cv, &ts->mu);
+				pthread_mutex_unlock(&ts->mu);
+			} else if (wc < 32) {
+				wait_sems[wc] = pSubmits[i].pWaitSemaphores[j];
+				wait_stages[wc] = pSubmits[i].pWaitDstStageMask
+						  ? pSubmits[i].pWaitDstStageMask[j]
+						  : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+				wc++;
+			}
+		}
+		si.waitSemaphoreCount = wc;
+		si.pWaitSemaphores = wc ? wait_sems : NULL;
+		si.pWaitDstStageMask = wc ? wait_stages : NULL;
+
+		VkSemaphore sig_sems[32];
+		uint32_t sc_n = 0;
+		for (uint32_t j = 0; j < pSubmits[i].signalSemaphoreCount; j++) {
+			if (!tl_from_handle(pSubmits[i].pSignalSemaphores[j]) && sc_n < 32)
+				sig_sems[sc_n++] = pSubmits[i].pSignalSemaphores[j];
+		}
+		si.signalSemaphoreCount = sc_n;
+		si.pSignalSemaphores = sc_n ? sig_sems : NULL;
+
+		VkFence f = (i == submitCount - 1) ? fence : VK_NULL_HANDLE;
+		last_res = g_dev.QueueSubmit(queue, 1, &si, f);
+
+		bool has_tl_sig = false;
+		for (uint32_t j = 0; j < pSubmits[i].signalSemaphoreCount; j++) {
+			if (tl_from_handle(pSubmits[i].pSignalSemaphores[j])) {
+				has_tl_sig = true;
+				break;
+			}
+		}
+		if (has_tl_sig) {
+			g_dev.QueueWaitIdle(queue);
+			for (uint32_t j = 0; j < pSubmits[i].signalSemaphoreCount; j++) {
+				PvrTimelineSem *ts = tl_from_handle(pSubmits[i].pSignalSemaphores[j]);
+				if (ts) {
+					uint64_t val = (tli && tli->pSignalSemaphoreValues &&
+							j < tli->signalSemaphoreValueCount)
+						       ? tli->pSignalSemaphoreValues[j] : 0;
+					pthread_mutex_lock(&ts->mu);
+					if (val > ts->value)
+						ts->value = val;
+					pthread_cond_broadcast(&ts->cv);
+					pthread_mutex_unlock(&ts->mu);
+				}
+			}
+		}
+	}
+	return last_res;
+}
 
 typedef struct {
 	struct wl_display *dpy;
@@ -789,6 +1058,56 @@ static VKAPI_ATTR VkResult VKAPI_CALL pvr_QueuePresentKHR(
 	return VK_SUCCESS;
 }
 
+static VKAPI_ATTR void VKAPI_CALL pvr_GetPhysicalDeviceProperties(
+	VkPhysicalDevice physicalDevice,
+	VkPhysicalDeviceProperties *pProperties)
+{
+	if (drv_GetPhysicalDeviceProperties)
+		drv_GetPhysicalDeviceProperties(physicalDevice, pProperties);
+	if (pProperties && pProperties->apiVersion < VK_API_VERSION_1_2)
+		pProperties->apiVersion = VK_MAKE_API_VERSION(0, 1, 2, 131);
+}
+
+static VKAPI_ATTR void VKAPI_CALL pvr_GetPhysicalDeviceProperties2(
+	VkPhysicalDevice physicalDevice,
+	VkPhysicalDeviceProperties2 *pProperties)
+{
+	if (drv_GetPhysicalDeviceProperties2)
+		drv_GetPhysicalDeviceProperties2(physicalDevice, pProperties);
+	if (pProperties && pProperties->properties.apiVersion < VK_API_VERSION_1_2)
+		pProperties->properties.apiVersion = VK_MAKE_API_VERSION(0, 1, 2, 131);
+}
+
+static VKAPI_ATTR void VKAPI_CALL pvr_GetPhysicalDeviceFeatures2(
+	VkPhysicalDevice physicalDevice,
+	VkPhysicalDeviceFeatures2 *pFeatures)
+{
+	if (drv_GetPhysicalDeviceFeatures2)
+		drv_GetPhysicalDeviceFeatures2(physicalDevice, pFeatures);
+	if (!pFeatures)
+		return;
+	for (VkBaseOutStructure *st = (VkBaseOutStructure *)pFeatures->pNext;
+	     st; st = st->pNext) {
+		if (st->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES) {
+			VkPhysicalDeviceVulkan12Features *v12 =
+				(VkPhysicalDeviceVulkan12Features *)st;
+			v12->hostQueryReset = VK_TRUE;
+			v12->timelineSemaphore = VK_TRUE;
+			v12->scalarBlockLayout = VK_TRUE;
+			v12->bufferDeviceAddress = VK_TRUE;
+			v12->storageBuffer8BitAccess = VK_TRUE;
+			v12->uniformAndStorageBuffer8BitAccess = VK_TRUE;
+			v12->descriptorIndexing = VK_FALSE;
+		} else if (st->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES) {
+			VkPhysicalDeviceVulkan11Features *v11 =
+				(VkPhysicalDeviceVulkan11Features *)st;
+			v11->storageBuffer16BitAccess = VK_TRUE;
+			v11->uniformAndStorageBuffer16BitAccess = VK_TRUE;
+			v11->samplerYcbcrConversion = VK_TRUE;
+		}
+	}
+}
+
 /* --- Instance & Device Extension / ProcAddr Interception --- */
 
 static VKAPI_ATTR VkResult VKAPI_CALL pvr_EnumerateInstanceExtensionProperties(
@@ -836,6 +1155,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL pvr_CreateInstance(
 		return VK_ERROR_INITIALIZATION_FAILED;
 
 	VkInstanceCreateInfo ci = *pCreateInfo;
+	VkApplicationInfo app_info_copy;
+	if (ci.pApplicationInfo && ci.pApplicationInfo->apiVersion >= VK_API_VERSION_1_2) {
+		app_info_copy = *ci.pApplicationInfo;
+		app_info_copy.apiVersion = VK_API_VERSION_1_1;
+		ci.pApplicationInfo = &app_info_copy;
+	}
 	const char **filtered = NULL;
 	if (ci.enabledExtensionCount > 0 && ci.ppEnabledExtensionNames) {
 		filtered = (const char **)calloc(ci.enabledExtensionCount, sizeof(char *));
@@ -862,6 +1187,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL pvr_CreateInstance(
 				g_instance, "vkEnumerateDeviceExtensionProperties");
 		drv_CreateDevice = (PFN_vkCreateDevice)dev->GetInstanceProcAddr(
 			g_instance, "vkCreateDevice");
+		drv_GetPhysicalDeviceProperties =
+			(PFN_vkGetPhysicalDeviceProperties)dev->GetInstanceProcAddr(
+				g_instance, "vkGetPhysicalDeviceProperties");
+		drv_GetPhysicalDeviceProperties2 =
+			(PFN_vkGetPhysicalDeviceProperties2)dev->GetInstanceProcAddr(
+				g_instance, "vkGetPhysicalDeviceProperties2");
+		drv_GetPhysicalDeviceFeatures2 =
+			(PFN_vkGetPhysicalDeviceFeatures2)dev->GetInstanceProcAddr(
+				g_instance, "vkGetPhysicalDeviceFeatures2");
 		drv_GetPhysicalDeviceMemoryProperties =
 			(PFN_vkGetPhysicalDeviceMemoryProperties)dev->GetInstanceProcAddr(
 				g_instance, "vkGetPhysicalDeviceMemoryProperties");
@@ -921,8 +1255,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL pvr_CreateDevice(
 		VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME,
 		VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
 		VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
+		VK_EXT_HOST_QUERY_RESET_EXTENSION_NAME,
 	};
-	uint32_t max_exts = ci.enabledExtensionCount + 3;
+	uint32_t max_exts = ci.enabledExtensionCount + 4;
 	filtered = (const char **)calloc(max_exts, sizeof(char *));
 	uint32_t n = 0;
 	if (ci.enabledExtensionCount > 0 && ci.ppEnabledExtensionNames) {
@@ -933,7 +1268,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL pvr_CreateDevice(
 			filtered[n++] = e;
 		}
 	}
-	for (uint32_t k = 0; k < 3; k++) {
+	for (uint32_t k = 0; k < 4; k++) {
 		bool present = false;
 		for (uint32_t j = 0; j < n; j++) {
 			if (strcmp(filtered[j], extra_exts[k]) == 0) {
@@ -946,6 +1281,29 @@ static VKAPI_ATTR VkResult VKAPI_CALL pvr_CreateDevice(
 	}
 	ci.enabledExtensionCount = n;
 	ci.ppEnabledExtensionNames = filtered;
+
+	/* Strip Vulkan 1.1/1.2 feature structs from pNext for 1.1 driver */
+	const VkBaseInStructure *orig_next = (const VkBaseInStructure *)ci.pNext;
+	VkPhysicalDeviceHostQueryResetFeaturesEXT hqr = {
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_QUERY_RESET_FEATURES_EXT,
+		.pNext = NULL,
+		.hostQueryReset = VK_TRUE,
+	};
+	const VkBaseInStructure *clean_head = (const VkBaseInStructure *)&hqr;
+	while (orig_next) {
+		if (orig_next->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES &&
+		    orig_next->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES) {
+			/* Keep other structs only if safe; for simple cases chain first non-1.x */
+			break;
+		}
+		orig_next = orig_next->pNext;
+	}
+	if (orig_next &&
+	    orig_next->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES &&
+	    orig_next->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES) {
+		hqr.pNext = (void *)orig_next;
+	}
+	ci.pNext = clean_head;
 
 	VkResult res = drv_CreateDevice(physicalDevice, &ci, pAllocator, pDevice);
 	free(filtered);
@@ -988,6 +1346,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL pvr_CreateDevice(
 		LOAD_DEV(CmdCopyImageToBuffer);
 		LOAD_DEV(QueueSubmit);
 		LOAD_DEV(QueueWaitIdle);
+		LOAD_DEV(CreateSemaphore);
+		LOAD_DEV(DestroySemaphore);
 		#undef LOAD_DEV
 	}
 	return res;
@@ -1008,6 +1368,21 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL pvr_GetDeviceProcAddr(
 		return (PFN_vkVoidFunction)pvr_AcquireNextImageKHR;
 	if (strcmp(pName, "vkQueuePresentKHR") == 0)
 		return (PFN_vkVoidFunction)pvr_QueuePresentKHR;
+	if (strcmp(pName, "vkCreateSemaphore") == 0)
+		return (PFN_vkVoidFunction)pvr_CreateSemaphore;
+	if (strcmp(pName, "vkDestroySemaphore") == 0)
+		return (PFN_vkVoidFunction)pvr_DestroySemaphore;
+	if (strcmp(pName, "vkGetSemaphoreCounterValue") == 0 ||
+	    strcmp(pName, "vkGetSemaphoreCounterValueKHR") == 0)
+		return (PFN_vkVoidFunction)pvr_GetSemaphoreCounterValue;
+	if (strcmp(pName, "vkSignalSemaphore") == 0 ||
+	    strcmp(pName, "vkSignalSemaphoreKHR") == 0)
+		return (PFN_vkVoidFunction)pvr_SignalSemaphore;
+	if (strcmp(pName, "vkWaitSemaphores") == 0 ||
+	    strcmp(pName, "vkWaitSemaphoresKHR") == 0)
+		return (PFN_vkVoidFunction)pvr_WaitSemaphores;
+	if (strcmp(pName, "vkQueueSubmit") == 0)
+		return (PFN_vkVoidFunction)pvr_QueueSubmit;
 	if (drv_GetDeviceProcAddr)
 		return drv_GetDeviceProcAddr(device, pName);
 	return NULL;
@@ -1045,6 +1420,14 @@ PFN_vkVoidFunction vk_icdGetInstanceProcAddr(VkInstance instance, const char *pN
 		return (PFN_vkVoidFunction)pvr_CreateDevice;
 	if (strcmp(pName, "vkGetDeviceProcAddr") == 0)
 		return (PFN_vkVoidFunction)pvr_GetDeviceProcAddr;
+	if (strcmp(pName, "vkGetPhysicalDeviceProperties") == 0)
+		return (PFN_vkVoidFunction)pvr_GetPhysicalDeviceProperties;
+	if (strcmp(pName, "vkGetPhysicalDeviceProperties2") == 0 ||
+	    strcmp(pName, "vkGetPhysicalDeviceProperties2KHR") == 0)
+		return (PFN_vkVoidFunction)pvr_GetPhysicalDeviceProperties2;
+	if (strcmp(pName, "vkGetPhysicalDeviceFeatures2") == 0 ||
+	    strcmp(pName, "vkGetPhysicalDeviceFeatures2KHR") == 0)
+		return (PFN_vkVoidFunction)pvr_GetPhysicalDeviceFeatures2;
 
 	if (strcmp(pName, "vkCreateWaylandSurfaceKHR") == 0)
 		return (PFN_vkVoidFunction)pvr_CreateWaylandSurfaceKHR;
@@ -1071,6 +1454,21 @@ PFN_vkVoidFunction vk_icdGetInstanceProcAddr(VkInstance instance, const char *pN
 		return (PFN_vkVoidFunction)pvr_AcquireNextImageKHR;
 	if (strcmp(pName, "vkQueuePresentKHR") == 0)
 		return (PFN_vkVoidFunction)pvr_QueuePresentKHR;
+	if (strcmp(pName, "vkCreateSemaphore") == 0)
+		return (PFN_vkVoidFunction)pvr_CreateSemaphore;
+	if (strcmp(pName, "vkDestroySemaphore") == 0)
+		return (PFN_vkVoidFunction)pvr_DestroySemaphore;
+	if (strcmp(pName, "vkGetSemaphoreCounterValue") == 0 ||
+	    strcmp(pName, "vkGetSemaphoreCounterValueKHR") == 0)
+		return (PFN_vkVoidFunction)pvr_GetSemaphoreCounterValue;
+	if (strcmp(pName, "vkSignalSemaphore") == 0 ||
+	    strcmp(pName, "vkSignalSemaphoreKHR") == 0)
+		return (PFN_vkVoidFunction)pvr_SignalSemaphore;
+	if (strcmp(pName, "vkWaitSemaphores") == 0 ||
+	    strcmp(pName, "vkWaitSemaphoresKHR") == 0)
+		return (PFN_vkVoidFunction)pvr_WaitSemaphores;
+	if (strcmp(pName, "vkQueueSubmit") == 0)
+		return (PFN_vkVoidFunction)pvr_QueueSubmit;
 
 	return dev->GetInstanceProcAddr(instance, pName);
 }
