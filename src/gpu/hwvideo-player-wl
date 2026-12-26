@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Wayland GTK3 + GStreamer hardware-decoded video player (droidvdec + waylandsink)."""
+import argparse
+import ctypes
+import os
+import subprocess
+import sys
+
+import gi
+
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gst", "1.0")
+gi.require_version("GstVideo", "1.0")
+gi.require_version("Gtk", "3.0")
+
+from gi.repository import Gdk, GLib, Gst, GstVideo, Gtk  # noqa: E402
+
+
+def fmt_time(ns):
+    if ns is None or ns < 0:
+        return "--:--"
+    secs = int(ns // 1_000_000_000)
+    h, rem = divmod(secs, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
+
+
+def build_pipeline(args):
+    sink = args.audio_sink or ""
+    has_sink = bool(sink)
+    if os.environ.get("HWVIDEO_TESTSRC") == "1":
+        desc = (
+            "videotestsrc is-live=false num-buffers=300 ! "
+            "video/x-raw,width=640,height=360,framerate=30/1 ! "
+            "videoconvert ! waylandsink name=vsink force-aspect-ratio=true sync=true "
+        )
+        if has_sink:
+            desc += (
+                "audiotestsrc is-live=false num-buffers=300 ! "
+                f"audioconvert ! audioresample ! audio/x-raw,rate=48000 ! {sink} sync=true"
+            )
+    elif args.video_url:
+        desc = (
+            "souphttpsrc name=vsrc ! qtdemux name=v v.video_0 ! queue ! "
+            "h264parse ! droidvdec ! videoconvert ! "
+            "waylandsink name=vsink force-aspect-ratio=true sync=true "
+        )
+        if args.audio_url and has_sink:
+            desc += (
+                "souphttpsrc name=asrc ! qtdemux name=a a.audio_0 ! queue ! "
+                f"decodebin ! audioconvert ! audioresample ! audio/x-raw,rate=48000 ! {sink} sync=true"
+            )
+    else:
+        desc = (
+            "filesrc name=fsrc ! qtdemux name=d d.video_0 ! queue ! "
+            "h264parse ! droidvdec ! videoconvert ! "
+            "waylandsink name=vsink force-aspect-ratio=true sync=true "
+        )
+        if args.has_audio and has_sink:
+            desc += (
+                "d.audio_0 ! queue ! decodebin ! audioconvert ! "
+                f"audioresample ! audio/x-raw,rate=48000 ! {sink} sync=true"
+            )
+
+    pipeline = Gst.parse_launch(desc)
+    if args.video_url:
+        vsrc = pipeline.get_by_name("vsrc")
+        if vsrc:
+            vsrc.set_property("location", args.video_url)
+        asrc = pipeline.get_by_name("asrc")
+        if asrc and args.audio_url:
+            asrc.set_property("location", args.audio_url)
+    elif args.file:
+        fsrc = pipeline.get_by_name("fsrc")
+        if fsrc:
+            fsrc.set_property("location", os.path.realpath(args.file))
+    return pipeline
+
+
+def get_wl_ptrs():
+    libgdk = ctypes.CDLL("libgdk-3.so.0")
+    libgdk.gdk_wayland_display_get_wl_display.argtypes = [ctypes.c_void_p]
+    libgdk.gdk_wayland_display_get_wl_display.restype = ctypes.c_void_p
+    libgdk.gdk_wayland_window_get_wl_surface.argtypes = [ctypes.c_void_p]
+    libgdk.gdk_wayland_window_get_wl_surface.restype = ctypes.c_void_p
+
+    libgst = ctypes.CDLL("libgstreamer-1.0.so.0")
+    libgst.gst_element_set_context.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    libgst.gst_element_set_context.restype = None
+    libgst.gst_mini_object_unref.argtypes = [ctypes.c_void_p]
+    libgst.gst_mini_object_unref.restype = None
+
+    libgstwl = ctypes.CDLL("libgstwayland-1.0.so.0")
+    libgstwl.gst_wl_display_handle_context_new.argtypes = [ctypes.c_void_p]
+    libgstwl.gst_wl_display_handle_context_new.restype = ctypes.c_void_p
+    return libgdk, libgst, libgstwl
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--file")
+    parser.add_argument("--video-url")
+    parser.add_argument("--audio-url")
+    parser.add_argument("--audio-sink")
+    parser.add_argument("--has-audio", action="store_true")
+    parser.add_argument("--title", default="Video")
+    parser.add_argument("--original")
+    args = parser.parse_args()
+
+    if not args.file and not args.video_url:
+        print("hwvideo-player-wl: missing --file or --video-url", file=sys.stderr)
+        sys.exit(2)
+
+    Gtk.init(sys.argv)
+    Gst.init(sys.argv)
+    libgdk, libgst, libgstwl = get_wl_ptrs()
+
+    pipeline = build_pipeline(args)
+    vsink = pipeline.get_by_name("vsink")
+
+    display = Gdk.Display.get_default()
+    if display and vsink:
+        wl_dpy = libgdk.gdk_wayland_display_get_wl_display(hash(display))
+        if wl_dpy:
+            ctx_ptr = libgstwl.gst_wl_display_handle_context_new(wl_dpy)
+            if ctx_ptr:
+                libgst.gst_element_set_context(hash(vsink), ctx_ptr)
+                libgst.gst_mini_object_unref(ctx_ptr)
+
+    window = Gtk.Window(title=args.title)
+    window.set_default_size(720, 480)
+    vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    window.add(vbox)
+
+    video_area = Gtk.DrawingArea()
+    video_area.set_hexpand(True)
+    video_area.set_vexpand(True)
+    video_area.set_size_request(320, 240)
+    video_area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+    vbox.pack_start(video_area, True, True, 0)
+
+    controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    controls.set_margin_start(6)
+    controls.set_margin_end(6)
+    controls.set_margin_bottom(6)
+    vbox.pack_start(controls, False, False, 0)
+
+    btn_play = Gtk.Button(label="Pause")
+    pos_label = Gtk.Label(label="00:00 / --:--")
+    btn_mpv = Gtk.Button(label="Open in mpv")
+    btn_fs = Gtk.Button(label="Fullscreen")
+    btn_quit = Gtk.Button(label="Quit")
+    controls.pack_start(btn_play, False, False, 0)
+    controls.pack_start(pos_label, True, True, 4)
+    controls.pack_start(btn_mpv, False, False, 0)
+    controls.pack_start(btn_fs, False, False, 0)
+    controls.pack_start(btn_quit, False, False, 0)
+
+    status = Gtk.Label(label="GPU hw decode (waylandsink). Use mpv for seeking.")
+    status.set_xalign(0.0)
+    status.set_margin_start(6)
+    status.set_margin_end(6)
+    vbox.pack_start(status, False, False, 0)
+
+    window.show_all()
+    window.realize()
+    video_area.realize()
+
+    def apply_overlay(*_):
+        if not vsink:
+            return
+        gdk_win = video_area.get_window()
+        if gdk_win:
+            wl_surf = libgdk.gdk_wayland_window_get_wl_surface(hash(gdk_win))
+            if wl_surf:
+                vsink.set_window_handle(wl_surf)
+        alloc = video_area.get_allocation()
+        vsink.set_render_rectangle(alloc.x, alloc.y, alloc.width, alloc.height)
+        vsink.expose()
+
+    apply_overlay()
+    video_area.connect("realize", apply_overlay)
+    video_area.connect("size-allocate", apply_overlay)
+
+    state_fs = {"fs": False}
+
+    def toggle_play(*_):
+        _, st, _ = pipeline.get_state(0)
+        if st == Gst.State.PLAYING:
+            pipeline.set_state(Gst.State.PAUSED)
+            btn_play.set_label("Play")
+            status.set_text("Paused")
+        else:
+            pipeline.set_state(Gst.State.PLAYING)
+            btn_play.set_label("Pause")
+            status.set_text("")
+
+    btn_play.connect("clicked", toggle_play)
+
+    def on_quit(*_):
+        pipeline.set_state(Gst.State.NULL)
+        Gtk.main_quit()
+
+    btn_quit.connect("clicked", on_quit)
+    window.connect("destroy", on_quit)
+
+    def on_fs(*_):
+        if state_fs["fs"]:
+            window.unfullscreen()
+            btn_fs.set_label("Fullscreen")
+            state_fs["fs"] = False
+        else:
+            window.fullscreen()
+            btn_fs.set_label("Unfullscreen")
+            state_fs["fs"] = True
+
+    btn_fs.connect("clicked", on_fs)
+
+    def on_mpv(*_):
+        src = args.original or args.file or args.video_url
+        if not src:
+            return
+        pipeline.set_state(Gst.State.NULL)
+        env = os.environ.copy()
+        env["HWVIDEO_FORCE_GPU"] = "0"
+        subprocess.Popen(
+            ["/usr/local/bin/play-hwvideo", src],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        Gtk.main_quit()
+
+    btn_mpv.connect("clicked", on_mpv)
+
+    def on_area_press(_, ev):
+        if ev.type == Gdk.EventType.DOUBLE_BUTTON_PRESS:
+            on_fs()
+        else:
+            toggle_play()
+        return True
+
+    video_area.connect("button-press-event", on_area_press)
+
+    bus = pipeline.get_bus()
+    bus.add_signal_watch()
+
+    def on_bus_msg(_, msg):
+        if msg.type == Gst.MessageType.ERROR:
+            err, dbg = msg.parse_error()
+            print(f"hwvideo-player-wl: GstError: {err} ({dbg})", file=sys.stderr)
+            pipeline.set_state(Gst.State.NULL)
+            Gtk.main_quit()
+            sys.exit(1)
+        elif msg.type == Gst.MessageType.EOS:
+            pipeline.set_state(Gst.State.NULL)
+            Gtk.main_quit()
+
+    bus.connect("message", on_bus_msg)
+
+    def tick():
+        ok_p, pos = pipeline.query_position(Gst.Format.TIME)
+        ok_d, dur = pipeline.query_duration(Gst.Format.TIME)
+        if ok_p:
+            pos_label.set_text(f"{fmt_time(pos)} / {fmt_time(dur if ok_d else -1)}")
+        return True
+
+    GLib.timeout_add(500, tick)
+
+    if pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
+        print("hwvideo-player-wl: failed to start playback", file=sys.stderr)
+        sys.exit(1)
+
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()
