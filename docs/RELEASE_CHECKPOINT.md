@@ -300,3 +300,15 @@ platform code. A legacy-GLX mpv 0.33.1 probe rendered but did not present frames
 on the panel, and an isolated Wayland/`android_wlegl` probe rendered through
 real PowerVR but flickered at the `wl2fb` presentation stage. Both are documented
 only and are not grounds for changing `gpu.conf`, HWC env vars, or the GLX stack.
+
+---
+
+## Checkpoint Update — 2026-12-26 (Wayland Sway + Vulkan 1.2 + Full Subsystem Verification)
+
+Live MicroSD system (`192.168.1.81`) and `xiaomi-redmi-9a-linux` `overlay/` + `scripts/` verified and synced:
+
+* **Wayland Compositor & Scanout:** Sway `1.12-rc3` (`WLR_RENDERER=gles2`) on `/dev/dri/card0` (`vkms`, `720x1600 @ 60Hz`, `scale 1`) with zero-copy M4U MVA scanout (`vkms_gem_get_ovl_mva()` → `DISP_OVL0`).
+* **Sxmo Wayland UI:** `sxmo-navbar` (`58px` notch spacer + `110px` bottom bar with `$XDG_RUNTIME_DIR/sxmo-navbar.pid` guard, 120 ms `poll()` tap-feedback hold, direct `wvkbd-mobintl` toggle), `sxmo-clock`, `lisgd`, `dunst` (`pgrep -x dunst` guard in `sxmo_hook_start.sh`), and `uptopedge` scroll fix in `sxmo_hook_inputhandler.sh`.
+* **Vulkan 1.2 + Zero-Copy Wayland WSI:** `/usr/lib/libhybris-pvr-icd.so` + `/usr/share/vulkan/icd.d/redmi9a-pvr.json` (`apiVersion = 1.2.131`, `zwp_linux_dmabuf_v1` WSI + `wl_shm` fallback) verified with `vulkaninfo --summary`, `vkcube -m wayland`, `mpv --vo=gpu --gpu-api=vulkan`, and RetroArch `1.22.2` (`video_driver = "vulkan"`, Ozone UI `FPS: 60.00` and in-game PS1 `PCSX ReARMed` `007` `FPS: 56.76`).
+* **Hardware Video & Subsystems:** `hwvideo-player-wl` (`droidvdec` + `waylandsink`), `play-hwvideo` (`mpv --vo=gpu --gpu-api=vulkan` fallback), Audio (PipeWire), Wi-Fi (`wlan0`), Bluetooth (`mtk-bt-bridge` + `bluetooth` in OpenRC `default`), Sensors (`mtk-sensor-proxy` supervised via `supervise-daemon` + `sxmo_adaptivebrightness`), Camera (`mtk-camera-hal` + `camera-capture`), GPS (`mtk-mnld` + `android-gnss-hal` + `gnss-bridge` → `/dev/ttyGNSS`), and Cellular Modem (`modem-toggle.sh`, `md1:0` → `md1:4`).
+* **Standby / Power:** Verified `sxmo_state.sh set screenoff` → `cpu4` only at `powersave` `400 MHz`, `monitor-sensor` stopped, `-106.2 mA` discharge current (down from `-302 mA` active), and instant `unlock` back to `0-7` `schedutil`.
