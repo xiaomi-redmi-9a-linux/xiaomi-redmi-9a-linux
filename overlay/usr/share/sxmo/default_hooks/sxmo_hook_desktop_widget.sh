@@ -23,6 +23,7 @@ pangodraw() {
 
 trap 'kill -- $WAYOUT' TERM INT EXIT
 
+[ -x /usr/local/bin/sxmo-launcher ] && exec /usr/local/bin/sxmo-launcher
 [ -x /usr/local/bin/sxmo-clock ] && exec /usr/local/bin/sxmo-clock
 # For wayland we use wayout:
 (
