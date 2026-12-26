@@ -17,6 +17,7 @@
 
 #include <gdk/gdk.h>
 #include <gdk/gdkwayland.h>
+#include <glib-unix.h>
 #include <gst/gst.h>
 #include <gst/video/videooverlay.h>
 #include <gst/wayland/wayland.h>
@@ -286,6 +287,11 @@ static void on_quit(GtkWidget *widget, gpointer user_data) {
     }
 }
 
+static gboolean on_unix_signal(gpointer user_data) {
+    on_quit(NULL, user_data);
+    return G_SOURCE_REMOVE;
+}
+
 static void on_fs(GtkWidget *widget, gpointer user_data) {
     (void)widget;
     AppState *app = (AppState *)user_data;
@@ -486,6 +492,8 @@ int main(int argc, char **argv) {
     gst_object_unref(bus);
 
     guint timer_id = g_timeout_add(500, tick, &app);
+    g_unix_signal_add(SIGTERM, on_unix_signal, &app);
+    g_unix_signal_add(SIGINT, on_unix_signal, &app);
 
     if (gst_element_set_state(app.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
         fprintf(stderr, "hwvideo-player-wl: failed to start playback\n");
