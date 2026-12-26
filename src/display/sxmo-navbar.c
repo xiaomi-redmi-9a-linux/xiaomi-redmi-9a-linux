@@ -124,7 +124,7 @@ static void run_cmd_async(const char *cmd)
 static const char *default_bemenu_opts =
 	"--ab #222222 --af #bbbbbb --bdr #005577 --border 3 --cb #222222 --center "
 	"--cf #bbbbbb --fb #222222 --fbb #eeeeee --fbf #222222 --ff #bbbbbb "
-	"--fixed-height --fn 'Sxmo 26' --hb #005577 --hf #eeeeee --line-height 64 "
+	"--fixed-height --fn 'Sxmo 30' --hb #005577 --hf #eeeeee --line-height 72 "
 	"--list 10 --margin 20 --nb #222222 --nf #bbbbbb --no-overlap --no-spacing "
 	"--sb #323232 --scb #005577 --scf #eeeeee --scrollbar autohide --tb #005577 "
 	"--tf #eeeeee --wrap";
