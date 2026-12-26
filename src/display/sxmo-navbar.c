@@ -102,7 +102,21 @@ static void run_cmd_async(const char *cmd)
 			if (devnull > STDERR_FILENO)
 				close(devnull);
 		}
-		execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+		if (!getenv("SWAYSOCK")) {
+			/* Fallback: discover Sway IPC socket if not inherited */
+			const char *rt = getenv("XDG_RUNTIME_DIR");
+			if (!rt)
+				rt = "/run/user/1000";
+			char wrap[1024];
+			snprintf(wrap, sizeof(wrap),
+				 "export SWAYSOCK=$(ls %s/sway-ipc.*.sock 2>/dev/null | head -n1); "
+				 "export SXMO_WM=${SXMO_WM:-sway}; "
+				 "export KEYBOARD=${KEYBOARD:-wvkbd-mobintl}; %s",
+				 rt, cmd);
+			execl("/bin/sh", "sh", "-c", wrap, (char *)NULL);
+		} else {
+			execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+		}
 		_exit(127);
 	}
 }
@@ -215,7 +229,7 @@ static void draw_bottom_bar(struct bar_surface *bar)
 
 	double slot_w = (double)w / (double)BTN_COUNT;
 	double cy = (double)h * 0.5;
-	double r = (h < 60) ? 9.0 : 12.0;
+	double r = (h <= 64) ? 9.0 : 12.0;
 
 	for (int i = 0; i < BTN_COUNT; i++) {
 		double cx = slot_w * ((double)i + 0.5);
@@ -533,8 +547,8 @@ static int init_bar(struct navbar_app *app, struct bar_surface *bar,
 
 int main(int argc, char **argv)
 {
-	uint32_t top_h = 56;
-	uint32_t bottom_h = 80;
+	uint32_t top_h = 38;
+	uint32_t bottom_h = 56;
 	const char *env_top = getenv("SXMO_NOTCH_HEIGHT");
 	const char *env_bot = getenv("SXMO_NAVBAR_HEIGHT");
 	if (env_top && atoi(env_top) >= 0)
