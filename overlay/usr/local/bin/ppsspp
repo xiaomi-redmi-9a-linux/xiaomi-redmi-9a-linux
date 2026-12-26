@@ -11,4 +11,5 @@ restore_orientation() {
 trap restore_orientation EXIT INT TERM
 
 swaymsg output Virtual-1 transform 270 >/dev/null 2>&1 || true
-/usr/local/bin/PPSSPPSDL --graphics=vulkan --fullscreen "$@"
+sleep 0.2
+/usr/local/bin/PPSSPPSDL --graphics=vulkan "$@"
