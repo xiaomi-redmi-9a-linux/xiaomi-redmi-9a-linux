@@ -5,11 +5,16 @@ export HYBRIS_EGLPLATFORM=wayland
 export EGL_PLATFORM=wayland
 export HYBRIS_VULKANPLATFORM=wayland
 
-restore_orientation() {
+restore_env() {
 	swaymsg output Virtual-1 transform normal >/dev/null 2>&1 || true
+	swaymsg bar mode dock >/dev/null 2>&1 || true
+	superctl start sxmo_hook_lisgd >/dev/null 2>&1 || true
 }
-trap restore_orientation EXIT INT TERM
+trap restore_env EXIT INT TERM
 
+superctl stop sxmo_hook_lisgd >/dev/null 2>&1 || true
+swaymsg bar mode invisible >/dev/null 2>&1 || true
 swaymsg output Virtual-1 transform 270 >/dev/null 2>&1 || true
-sleep 0.2
+swaymsg input type:touch map_to_output Virtual-1 >/dev/null 2>&1 || true
+sleep 0.4
 /usr/local/bin/PPSSPPSDL --graphics=vulkan "$@"

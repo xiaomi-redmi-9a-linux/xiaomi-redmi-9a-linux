@@ -402,8 +402,8 @@ static void layer_surface_configure(void *data, struct zwlr_layer_surface_v1 *ls
 		if (bar->is_bottom) {
 			if (is_land != app->landscape) {
 				app->landscape = is_land;
-				app->autohide_at_ms = is_land ? (now_ms() + 3000) : 0;
-				set_bottom_hidden(app, false);
+				app->autohide_at_ms = 0;
+				set_bottom_hidden(app, is_land);
 			}
 		} else if (is_land != app->top_landscape) {
 			app->top_landscape = is_land;
