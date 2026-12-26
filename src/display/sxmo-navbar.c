@@ -154,8 +154,7 @@ static void trigger_button(int btn)
 		snprintf(cmd, sizeof(cmd),
 			 "if pgrep -x bemenu >/dev/null 2>&1; then "
 			 "pkill -x bemenu; "
-			 "else SXMO_BEMENU_PORTRAIT_LINES=10 BEMENU_OPTS=\"%s\" SXMO_WM=\"${SXMO_WM:-sway}\" sxmo_appmenu.sh running >/dev/null 2>&1 || "
-			 "swaymsg '[tiling] focus next' >/dev/null 2>&1; fi",
+			 "else SXMO_BEMENU_PORTRAIT_LINES=10 BEMENU_OPTS=\"%s\" SXMO_WM=\"${SXMO_WM:-sway}\" sxmo_appmenu.sh applications >/dev/null 2>&1; fi",
 			 default_bemenu_opts);
 		run_cmd_async(cmd);
 		break;
