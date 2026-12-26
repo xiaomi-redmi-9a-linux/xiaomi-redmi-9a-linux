@@ -2,4 +2,5 @@
 export SDL_VIDEODRIVER=wayland
 export HYBRIS_EGLPLATFORM=wayland
 export EGL_PLATFORM=wayland
+export HYBRIS_VULKANPLATFORM=wayland
 exec /usr/local/bin/PPSSPPSDL --graphics=vulkan "$@"
