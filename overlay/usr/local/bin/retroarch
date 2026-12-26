@@ -1,0 +1,4 @@
+#!/bin/sh
+export HYBRIS_EGLPLATFORM=wayland
+export EGL_PLATFORM=wayland
+exec /usr/local/libexec/retroarch-bin "$@"
