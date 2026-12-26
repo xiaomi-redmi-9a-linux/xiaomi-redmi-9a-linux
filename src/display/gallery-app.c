@@ -148,6 +148,7 @@ static void populate_grid(struct gallery_app *app)
 
 	for (int i = 0; i < app->count; i++) {
 		GtkWidget *btn = gtk_button_new();
+		gtk_widget_set_valign(btn, GTK_ALIGN_START);
 		gtk_button_set_relief(GTK_BUTTON(btn), GTK_RELIEF_NONE);
 		g_object_set_data(G_OBJECT(btn), "photo-idx", GINT_TO_POINTER(i));
 		g_signal_connect(btn, "clicked", G_CALLBACK(on_thumb_clicked), app);
@@ -240,8 +241,9 @@ int main(int argc, char **argv)
 	GtkCssProvider *css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css,
 		"window { background-color: #111317; color: #f0f2f5; }"
-		"button { background-color: #20242c; color: #f0f2f5; border: 1px solid #323844; border-radius: 10px; padding: 10px 14px; font-size: 16px; }"
-		"button:active { background-color: #2e67b2; }"
+		"button { background: #242933; color: #f0f2f5; border: 1px solid #3a4150; border-radius: 10px; padding: 10px 16px; font-size: 16px; box-shadow: none; }"
+		"button:active { background: #2e67b2; }"
+		"flowboxchild { padding: 4px; }"
 		"label { color: #e6e9ef; font-size: 14px; }",
 		-1, NULL);
 	gtk_style_context_add_provider_for_screen(
@@ -281,6 +283,8 @@ int main(int argc, char **argv)
 	GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	app.flow = gtk_flow_box_new();
+	gtk_widget_set_valign(app.flow, GTK_ALIGN_START);
+	gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(app.flow), TRUE);
 	gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(app.flow), GTK_SELECTION_NONE);
 	gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(app.flow), 3);
 	gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(app.flow), 3);
