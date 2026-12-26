@@ -1,0 +1,21 @@
+#!/sbin/openrc-run
+
+name="usb-tether"
+description="MediaTek USB RNDIS Ethernet Gadget (rndis0 @ 172.16.42.1/24)"
+
+depend() {
+	need localmount
+	after modules
+}
+
+start() {
+	ebegin "Starting ${name}"
+	/usr/local/bin/usb-tether start >/dev/null
+	eend $?
+}
+
+stop() {
+	ebegin "Stopping ${name}"
+	/usr/local/bin/usb-tether stop >/dev/null
+	eend $?
+}

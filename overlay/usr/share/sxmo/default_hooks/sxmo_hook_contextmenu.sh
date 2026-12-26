@@ -84,6 +84,10 @@ case "$WMCLASS" in
 				/usr/local/bin/modem-toggle.sh status >/dev/null 2>&1 &&
 				printf "%s" "$icon_ton" || printf "%s" "$icon_tof"
 			) ^ 1 ^ doas /usr/local/bin/modem-toggle.sh toggle && (/usr/local/bin/modem-toggle.sh status >/dev/null 2>&1 && sxmo_notify_user.sh 'Modem enabled' || sxmo_notify_user.sh 'Modem disabled')
+			$icon_net USB Ethernet $(
+				/usr/local/bin/usb-tether status >/dev/null 2>&1 &&
+				printf "%s" "$icon_ton" || printf "%s" "$icon_tof"
+			) ^ 1 ^ doas /usr/local/bin/usb-tether toggle && (/usr/local/bin/usb-tether status >/dev/null 2>&1 && sxmo_notify_user.sh 'USB Ethernet enabled (172.16.42.1)' || sxmo_notify_user.sh 'USB Ethernet disabled')
 			$(test "$SXMO_WM" = dwm && printf %b "$icon_cfg Invert Colors ^ 1 ^ xcalib -a -invert")
 			$icon_clk Change Timezone            ^ 1 ^ sxmo_timezonechange.sh
 			$icon_zzz Auto-suspend $(

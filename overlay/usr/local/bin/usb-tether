@@ -1,0 +1,129 @@
+#!/bin/sh
+# Manage MediaTek USB RNDIS Ethernet gadget (rndis0 @ 172.16.42.1/24 + DHCP)
+set -e
+
+GADGET="/sys/kernel/config/usb_gadget/native-linux"
+PIDFILE="/run/usb-tether-dnsmasq.pid"
+IP_ADDR="172.16.42.1/24"
+
+find_iface() {
+	for ifc in rndis0 usb0; do
+		if ip link show "$ifc" >/dev/null 2>&1; then
+			echo "$ifc"
+			return 0
+		fi
+	done
+	return 1
+}
+
+ensure_gadget() {
+	if ! mountpoint -q /sys/kernel/config 2>/dev/null; then
+		mount -t configfs none /sys/kernel/config 2>/dev/null || true
+	fi
+	[ -d "$GADGET" ] && return 0
+
+	mkdir -p "$GADGET/strings/0x409" "$GADGET/configs/c.1/strings/0x409" "$GADGET/functions/rndis.usb0"
+	echo "0x2717" > "$GADGET/idVendor"
+	echo "0xff40" > "$GADGET/idProduct"
+	echo "0x0100" > "$GADGET/bcdDevice"
+	echo "0x0200" > "$GADGET/bcdUSB"
+	echo "Xiaomi" > "$GADGET/strings/0x409/manufacturer"
+	echo "Redmi 9A" > "$GADGET/strings/0x409/product"
+	echo "RNDIS" > "$GADGET/configs/c.1/strings/0x409/configuration"
+}
+
+is_enabled() {
+	[ -L "$GADGET/configs/c.1/rndis.usb0" ] && [ -s "$GADGET/UDC" ]
+}
+
+start_tether() {
+	ensure_gadget
+	UDC=$(ls /sys/class/udc 2>/dev/null | head -n 1)
+	if [ -z "$UDC" ]; then
+		echo "Error: UDC not found." >&2
+		exit 1
+	fi
+
+	# Unbind any stale gadget (e.g. initramfs g1)
+	for g in /sys/kernel/config/usb_gadget/*/UDC; do
+		[ -f "$g" ] && echo "" > "$g" 2>/dev/null || true
+	done
+	sleep 0.2
+
+	mkdir -p "$GADGET/functions/rndis.usb0"
+	ln -sf "$GADGET/functions/rndis.usb0" "$GADGET/configs/c.1/rndis.usb0" 2>/dev/null || true
+	echo "$UDC" > "$GADGET/UDC"
+
+	i=0
+	IFACE=""
+	while [ $i -lt 20 ]; do
+		if IFACE=$(find_iface); then
+			break
+		fi
+		sleep 0.1
+		i=$((i + 1))
+	done
+
+	if [ -z "$IFACE" ]; then
+		echo "Warning: RNDIS network interface not found." >&2
+		exit 1
+	fi
+
+	ip link set "$IFACE" up
+	ip addr replace "$IP_ADDR" dev "$IFACE"
+
+	if [ -f "$PIDFILE" ]; then
+		kill "$(cat "$PIDFILE")" 2>/dev/null || true
+		rm -f "$PIDFILE"
+	fi
+	if command -v dnsmasq >/dev/null 2>&1; then
+		dnsmasq \
+			--interface="$IFACE" \
+			--bind-interfaces \
+			--dhcp-range=172.16.42.2,172.16.42.20,12h \
+			--dhcp-option=3 \
+			--dhcp-option=6 \
+			--port=0 \
+			--pid-file="$PIDFILE"
+	fi
+	echo "USB Ethernet UP ($IFACE @ $IP_ADDR)"
+}
+
+stop_tether() {
+	if [ -f "$PIDFILE" ]; then
+		kill "$(cat "$PIDFILE")" 2>/dev/null || true
+		rm -f "$PIDFILE"
+	fi
+	if [ -d "$GADGET" ]; then
+		echo "" > "$GADGET/UDC" 2>/dev/null || true
+		rm -f "$GADGET/configs/c.1/rndis.usb0" 2>/dev/null || true
+	fi
+	echo "USB Ethernet disabled"
+}
+
+case "${1:-status}" in
+	start|on|enable) start_tether ;;
+	stop|off|disable) stop_tether ;;
+	toggle)
+		if is_enabled; then
+			stop_tether
+		else
+			start_tether
+		fi
+		;;
+	status)
+		if is_enabled; then
+			echo "USB Ethernet is ENABLED"
+			IFACE=$(find_iface || true)
+			[ -n "$IFACE" ] && ip addr show "$IFACE" 2>/dev/null || true
+			exit 0
+		else
+			echo "USB Ethernet is DISABLED"
+			exit 1
+		fi
+		;;
+	*)
+		echo "Usage: $0 {on|off|toggle|status}" >&2
+		exit 1
+		;;
+esac
