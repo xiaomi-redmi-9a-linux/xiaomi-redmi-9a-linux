@@ -599,7 +599,7 @@ static void ensure_single_instance(void)
 int main(int argc, char **argv)
 {
 	uint32_t top_h = 58;
-	uint32_t bottom_h = 90;
+	uint32_t bottom_h = 110;
 	const char *env_top = getenv("SXMO_NOTCH_HEIGHT");
 	const char *env_bot = getenv("SXMO_NAVBAR_HEIGHT");
 	if (env_top && atoi(env_top) >= 0)
