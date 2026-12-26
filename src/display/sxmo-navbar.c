@@ -121,6 +121,14 @@ static void run_cmd_async(const char *cmd)
 	}
 }
 
+static const char *default_bemenu_opts =
+	"--ab #222222 --af #bbbbbb --bdr #005577 --border 3 --cb #222222 --center "
+	"--cf #bbbbbb --fb #222222 --fbb #eeeeee --fbf #222222 --ff #bbbbbb "
+	"--fixed-height --fn 'Sxmo 20' --hb #005577 --hf #eeeeee --line-height 48 "
+	"--list 12 --margin 24 --nb #222222 --nf #bbbbbb --no-overlap --no-spacing "
+	"--sb #323232 --scb #005577 --scf #eeeeee --scrollbar autohide --tb #005577 "
+	"--tf #eeeeee --wrap";
+
 static void trigger_button(int btn)
 {
 	switch (btn) {
@@ -131,23 +139,31 @@ static void trigger_button(int btn)
 			"else swaymsg kill >/dev/null 2>&1; fi"
 		);
 		break;
-	case BTN_HOME:
-		run_cmd_async(
-			"if pgrep -x bemenu >/dev/null 2>&1; then "
-			"pkill -x bemenu; "
-			"else sxmo_appmenu.sh >/dev/null 2>&1; fi"
-		);
+	case BTN_HOME: {
+		char cmd[1024];
+		snprintf(cmd, sizeof(cmd),
+			 "if pgrep -x bemenu >/dev/null 2>&1; then "
+			 "pkill -x bemenu; "
+			 "else BEMENU_OPTS=\"%s\" SXMO_WM=\"${SXMO_WM:-sway}\" sxmo_appmenu.sh >/dev/null 2>&1; fi",
+			 default_bemenu_opts);
+		run_cmd_async(cmd);
 		break;
-	case BTN_RECENTS:
-		run_cmd_async(
-			"if pgrep -x bemenu >/dev/null 2>&1; then "
-			"pkill -x bemenu; "
-			"else sxmo_appmenu.sh running >/dev/null 2>&1 || swaymsg '[tiling] focus next' >/dev/null 2>&1; fi"
-		);
+	}
+	case BTN_RECENTS: {
+		char cmd[1024];
+		snprintf(cmd, sizeof(cmd),
+			 "if pgrep -x bemenu >/dev/null 2>&1; then "
+			 "pkill -x bemenu; "
+			 "else BEMENU_OPTS=\"%s\" SXMO_WM=\"${SXMO_WM:-sway}\" sxmo_appmenu.sh running >/dev/null 2>&1 || "
+			 "swaymsg '[tiling] focus next' >/dev/null 2>&1; fi",
+			 default_bemenu_opts);
+		run_cmd_async(cmd);
 		break;
+	}
 	case BTN_KEYBOARD:
 		run_cmd_async(
 			"KEYBOARD=\"${KEYBOARD:-wvkbd-mobintl}\" "
+			"KEYBOARD_ARGS=\"${KEYBOARD_ARGS:--H 480 -L 280 --fn 'Sans 20'}\" "
 			"SXMO_WM=\"${SXMO_WM:-sway}\" "
 			"sxmo_keyboard.sh toggle >/dev/null 2>&1"
 		);
