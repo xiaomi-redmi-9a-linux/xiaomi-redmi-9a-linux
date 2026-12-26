@@ -9,12 +9,14 @@ flowchart TD
     PVR["PowerVR GE8320 (pvrsrvkm + DDK 1.13 via libhybris)"]
     BENCH["gpu_fps_benchmark (EGL/GLES2 + /proc/pvr/status)"]
     OMX["droidvdec / HIDL OMX + GStreamer"]
-    PLAYER["hwvideo-player-rs (Rust + GTK3)"]
+    PLAYER["hwvideo-player-wl (C + GTK3 + waylandsink)"]
+    PVR_ICD["pvr-vk-icd (libhybris-pvr-icd.so)"]
     HWC["rd_configstore_service + librd-hwc-window.so"]
     VK["vulkan-hwc-test (VK_KHR_android_surface)"]
 
     PVR --> BENCH
     PVR --> OMX --> PLAYER
+    PVR --> PVR_ICD
     HWC --> VK
     PVR --> VK
 ```
@@ -27,6 +29,8 @@ flowchart TD
   Native C GTK3 + GStreamer Wayland player (`waylandsink` + `GstVideoOverlay`, `droidvdec` for H.264, H.265/HEVC, VP8, and VP9 across MP4/MOV and WebM/MKV containers, with clean `SIGTERM`/`SIGINT` pipeline teardown).
 - **`hwvideo-player-rs/`** → `/usr/local/bin/hwvideo-player-rs`
   Legacy X11 Rust + GTK3 + GStreamer video player (`xvimagesink`) supporting local files and separate video/audio stream URLs via hardware video decode (`droidvdec` / vendor HIDL OMX).
+- **`pvr-vk-icd.c`** → `/usr/lib/libhybris-pvr-icd.so`
+  Minimal Khronos Vulkan ICD bridge loading `/vendor/lib64/hw/vulkan.mt6765.so` (`hwvulkan_device_t`) via `libhardware.so.2` (`vulkaninfo` / `fastfetch` compatible).
 - **`vulkan-hwc/`**
   Vulkan + HWC2 test harness (`rd_configstore_service.cpp`, `rd_hwc_window.c` → `librd-hwc-window.so`, `vulkan_hwc_test.cpp` → `vulkan-hwc-test`) exercising `VK_KHR_android_surface` over HWC2.
 

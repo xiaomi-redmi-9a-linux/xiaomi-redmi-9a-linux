@@ -1,6 +1,6 @@
 # Alpine Linux on Xiaomi Redmi 9A (`dandelion` / `blossom`)
 
-Complete native Linux port for the **Xiaomi Redmi 9A** (MediaTek Helio G25 / MT6765) running **Alpine Linux** with **Sxmo** (Simple X Mobile on `dwm`).
+Complete native Linux port for the **Xiaomi Redmi 9A** (MediaTek Helio G25 / MT6765) running **Alpine Linux** with **Sxmo** (Sway Wayland compositor + `dwm` X11).
 
 Boots directly from an external MicroSD card via native Android fastboot. **Internal eMMC storage (`/dev/mmcblk0*`) remains 100% untouched and safe.**
 
@@ -11,13 +11,14 @@ Boots directly from an external MicroSD card via native Android fastboot. **Inte
 | Hardware Component | Status | Details |
 | :--- | :---: | :--- |
 | **SoC / CPU** | ✅ Working | MediaTek Helio G25 (8x Cortex-A53 up to 2.0 GHz) |
-| **Display** | ✅ Working | HD+ 720x1600 @ 60Hz, 32bpp framebuffer (`mtkfb`) + X11 |
-| **GPU / 3D Graphics** | ✅ Working | PowerVR Rogue GE8320 (Series 8XE), patched libhybris + DDK 1.13, ~395 FPS raw, 650 MHz DVFS |
+| **Display** | ✅ Working | HD+ 720x1600 @ 60Hz, Sway (`1.12-rc3` / `wlroots 0.20.2`) on `vkms` zero-copy `DISP_OVL` + PowerVR `gles2` compositing (`WLR_RENDERER=gles2`) |
+| **GPU / 3D Graphics** | ✅ Working | PowerVR Rogue GE8320 (DDK 1.13 via `libhybris`), EGL/GLES 3.2 (`zwp_linux_dmabuf_v1`), Vulkan ICD (`libhybris-pvr-icd.so`), 650 MHz DVFS |
+| **Hardware Video Decode** | ✅ Working | `droidvdec` + vendor HIDL OMX (`H.264`, `H.265/HEVC`, `VP8`, `VP9`), native C Wayland player (`hwvideo-player-wl` via `waylandsink`), `mpv --vo=wlshm` fallback |
 | **Touchscreen** | ✅ Working | Novatek NT36572 / DJN multi-touch capacitive panel |
 | **Backlight Control** | ✅ Working | PWM brightness (`/sys/class/leds/lcd-backlight/brightness`) |
 | **Hardware Keys** | ✅ Working | PMIC Power button + Volume Up/Down with Bonsai debounce |
 | **Audio (Speaker & Jack)**| ✅ Working | Built-in speaker + 3.5mm jack auto-detection daemon (`sxmo_jackmon`) |
-| **Camera (Rear & Front)** | ✅ Working | Rear 13MP (`hynix_hi1337_i`) & Front 5MP (`gc_gc5035_i`) via MTK Camera3 HIDL, live X11/MIT-SHM viewfinder & PNG capture (`camera-app`) |
+| **Camera (Rear & Front)** | ✅ Working | Rear 13MP (`hynix_hi1337_i`) & Front 5MP (`gc_gc5035_i`) via MTK Camera3 HIDL, live Wayland/GTK3 viewfinder & PNG capture (`camera-app`) |
 | **GPS / GNSS & Navigation** | ✅ Working | MT6765 `mnld` + GNSS HIDL 2.0 (`0x6765`), `gnss-bridge` (`/dev/ttyGNSS`), `gpsd`, Sxmo Config toggle, touch OSM + OSRM navigation (`nav-app`) |
 | **Haptics / Vibrator** | ✅ Working | MT6357 `regulator_vibrator` (`/sys/class/leds/vibrator`), non-root udev permissions, Sxmo `sxmo_vibrate` integration |
 | **Music Player** | ✅ Working | Amberol touch music player (`amberol`), MPRIS lockscreen media controls (`playerctl`), PipeWire S16LE |
@@ -27,9 +28,9 @@ Boots directly from an external MicroSD card via native Android fastboot. **Inte
 | **Bluetooth** | ✅ Working | Bluetooth 5.0 (MT6631), native Rust bridge (`mtk-bt-bridge`), BlueZ 5.86, scanning/pairing |
 | **Cellular Modem** | ✅ Working | MT6765 `MD1` LTE (`ccci_fsd`/`rpcd`/`mdinit` + `gsm0710muxd`), `modem-at` CLI, Sxmo Config RF toggle (`AT+CFUN=1/0`) |
 | **Battery & Charging** | ✅ Working | True OCV fuelgauge, monotonic rate limiting, status bar glyph (`󰂉`) & percentage |
-| **USB Networking & Storage** | ✅ Working | USB RNDIS Ethernet (`rndis0` @ `172.16.42.1` + `dnsmasq`), Android-style MTP File Transfer (`umtprd` + FunctionFS), ACM console, Sxmo Config toggles |
+| **USB Networking & Storage** | ✅ Working | USB RNDIS Ethernet (`rndis0` @ `172.16.42.1` + `dnsmasq`), MTP File Transfer (`umtprd` + FunctionFS), USB OTG Host Mode, ACM console, Sxmo Config toggles |
 | **Power Management** | ✅ Working | Runtime CPU hotplug (7 cores off on screenoff, 900 MHz clamp, instant 8-core wake), autosuspend/s2idle disabled, display/touchscreen sleep |
-| **Clock & Timezone** | ✅ Working | Asia/Kolkata (IST) with 12-hour AM/PM status bar & lockscreen widget |
+| **Clock & Timezone** | ✅ Working | Asia/Kolkata (IST) with 12-hour AM/PM status bar & Wayland `wlr-layer-shell` desktop clock (`sxmo-clock`) |
 | **Internal Storage** | 🛡️ Protected | Never touched; system runs entirely from MicroSD (`/dev/mmcblk1p1`) |
 
 ---
@@ -73,7 +74,7 @@ Sxmo (Simple X Mobile) runs on a customized build of **`dwm` (Dynamic Window Man
   * **Battery & Power (``):** Battery level circle and charging state.
   * **Clock (`10:45 PM`):** 12-hour local time with AM/PM indicator.
 * **Center Desktop Widget:**
-  * Rendered by `conky` with bold 50pt 12-hour time, AM/PM, and full date.
+  * Rendered by native Wayland `sxmo-clock` (`wlr-layer-shell` + `pangocairo`) under Sway (or `conky` under X11) with bold 12-hour time, AM/PM, and full date.
 
 ---
 
@@ -102,10 +103,8 @@ Physical buttons on the Redmi 9A are managed by the Bonsai daemon (`bonsaid`) wi
   * **Scroll:** Swipe vertically up or down through list items.
   * **Select / Launch:** Tap the desired menu entry.
   * **Dismiss / Back:** Tap outside the menu area or swipe right to return to the previous screen.
-* **On-Screen Keyboard (`svkbd`):**
-  * The `svkbd-mobile-intl` on-screen keyboard automatically summons when focusing text input fields.
-  * To toggle manually: Open **Menu -> Toggle Keyboard**.
-  * Use the bottom pad margin (configured at 24px) for comfortable thumbs typing.
+* **On-Screen Keyboard (`wvkbd` / `svkbd`):**
+  * `wvkbd-mobintl` (Wayland) or `svkbd-mobile-intl` (X11) can be toggled from the bottom edge gesture or **Menu -> Toggle Keyboard**.
 
 ---
 
@@ -203,7 +202,8 @@ For in-depth hardware architecture and driver implementation details, refer to t
 * **[Display & Power Management](docs/display-power.md):** MediaTek framebuffer blanking (`mtk-fb-blank`), Bonsai button debounce, and kernel LCM suspend handling.
 * **[Wi-Fi & Network Tracking](docs/network.md):** `nl80211` netlink `nmcli` bridge, RSSI signal quality math, and `wpa_supplicant` management.
 * **[Timezone & 12-Hour Clock Architecture](docs/time-clock.md):** Asia/Kolkata timezone configuration, `sxmobar` periodic runner, and centered Conky desktop clock.
-* **[Hardware Video Decode](docs/HARDWARE_VIDEO_DECODE.md):** `droidvdec` + vendor HIDL OMX service, libhybris CFI linker fix, `droid-media-run` media environment, and on-screen XVideo presentation.
+* **[Wayland Compositor & GPU Acceleration](docs/wayland.md):** Sway (`1.12-rc3` / `wlroots 0.20.2`) on `vkms` zero-copy `DISP_OVL`, PowerVR GE8320 `gles2` compositing, `zwp_linux_dmabuf_v1` clients, `pvr-vk-icd` Vulkan ICD, and `sxmo-clock`.
+* **[Hardware Video Decode](docs/HARDWARE_VIDEO_DECODE.md):** `droidvdec` + vendor HIDL OMX service, native C Wayland player (`hwvideo-player-wl`), multi-codec support (`H.264`, `H.265/HEVC`, `VP8`, `VP9`), and `mpv` fallback.
 * **[Camera Subsystem & App](docs/camera.md):** MediaTek Camera3 HIDL bring-up (`mtk-power-hal`, `android-graphics-allocator`, `mtk-camera-hal`, `IMapper@2.1` VINTF), `camera-capture` CLI, and `camera-app` live viewfinder GUI.
 * **[GPS / GNSS & Navigation](docs/gps.md):** MT6765 `mnld` + GNSS HIDL 2.0 (`0x6765` property shim), `gnss-bridge` PTY (`/dev/ttyGNSS`), `gpsd`, Sxmo Config toggle, and `nav-app` OSM + OSRM touch navigation.
 * **[Haptics / Vibrator](docs/haptics.md):** MT6357 `regulator_vibrator` sysfs interface, non-root `video` group udev rule, and `sxmo_vibrate` wrapper.
