@@ -566,6 +566,36 @@ static int init_bar(struct navbar_app *app, struct bar_surface *bar,
 	return 0;
 }
 
+static void ensure_single_instance(void)
+{
+	const char *rt = getenv("XDG_RUNTIME_DIR");
+	char pidpath[256];
+	snprintf(pidpath, sizeof(pidpath), "%s/sxmo-navbar.pid",
+		 (rt && rt[0]) ? rt : "/tmp");
+
+	FILE *f = fopen(pidpath, "r");
+	if (f) {
+		long old_pid = 0;
+		if (fscanf(f, "%ld", &old_pid) == 1 && old_pid > 1 &&
+		    old_pid != (long)getpid()) {
+			if (kill((pid_t)old_pid, SIGTERM) == 0) {
+				for (int i = 0; i < 10; i++) {
+					if (kill((pid_t)old_pid, 0) != 0)
+						break;
+					usleep(10000);
+				}
+			}
+		}
+		fclose(f);
+	}
+
+	f = fopen(pidpath, "w");
+	if (f) {
+		fprintf(f, "%ld\n", (long)getpid());
+		fclose(f);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	uint32_t top_h = 58;
@@ -588,6 +618,8 @@ int main(int argc, char **argv)
 	sa.sa_handler = SIG_DFL;
 	sa.sa_flags = SA_NOCLDWAIT;
 	sigaction(SIGCHLD, &sa, NULL);
+
+	ensure_single_instance();
 
 	struct navbar_app app;
 	memset(&app, 0, sizeof(app));
