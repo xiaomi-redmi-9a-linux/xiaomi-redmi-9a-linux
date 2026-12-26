@@ -63,6 +63,10 @@ struct navbar_app {
 	int touch_id;
 	bool touch_active;
 	int64_t highlight_until_ms;
+	bool landscape;
+	bool top_landscape;
+	bool bar_hidden;
+	int64_t autohide_at_ms;
 
 	bool closed;
 };
@@ -202,10 +206,12 @@ static void draw_top_bar(struct bar_surface *bar)
 	}
 
 	memset(data, 0, size);
-	/* Solid opaque black (#ff000000 in ARGB8888) */
-	uint32_t *px = (uint32_t *)data;
-	for (size_t i = 0; i < (size_t)w * h; i++)
-		px[i] = 0xFF000000u;
+	/* Solid opaque black (#ff000000) in portrait; transparent in landscape */
+	if (!app->top_landscape) {
+		uint32_t *px = (uint32_t *)data;
+		for (size_t i = 0; i < (size_t)w * h; i++)
+			px[i] = 0xFF000000u;
+	}
 
 	struct wl_shm_pool *pool = wl_shm_create_pool(app->shm, fd, (int32_t)size);
 	struct wl_buffer *buf = wl_shm_pool_create_buffer(
@@ -246,67 +252,84 @@ static void draw_bottom_bar(struct bar_surface *bar)
 		data, CAIRO_FORMAT_ARGB32, (int)w, (int)h, (int)stride);
 	cairo_t *cr = cairo_create(cs);
 
-	/* Dark Android-style nav bar background */
-	cairo_set_source_rgba(cr, 0.04, 0.04, 0.04, 1.0);
-	cairo_paint(cr);
+	if (app->bar_hidden || h <= 24) {
+		/* Collapsed handle strip: transparent background + subtle pill */
+		cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+		cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
+		cairo_paint(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+		double pw = 140.0;
+		double ph = 5.0;
+		double px = ((double)w - pw) * 0.5;
+		double py = (double)h - ph - 3.0;
+		if (py < 1.0)
+			py = 1.0;
+		cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.38);
+		cairo_rectangle(cr, px, py, pw, ph);
+		cairo_fill(cr);
+	} else {
+		/* Dark Android-style nav bar background */
+		cairo_set_source_rgba(cr, 0.04, 0.04, 0.04, app->landscape ? 0.88 : 1.0);
+		cairo_paint(cr);
 
-	/* Subtle top separator line */
-	cairo_set_source_rgba(cr, 0.18, 0.18, 0.20, 1.0);
-	cairo_rectangle(cr, 0, 0, (double)w, 1.0);
-	cairo_fill(cr);
+		/* Subtle top separator line */
+		cairo_set_source_rgba(cr, 0.18, 0.18, 0.20, 1.0);
+		cairo_rectangle(cr, 0, 0, (double)w, 1.0);
+		cairo_fill(cr);
 
-	double slot_w = (double)w / (double)BTN_COUNT;
-	double cy = (double)h * 0.5;
-	double r = (h >= 72) ? 15.0 : ((h <= 64) ? 9.0 : 12.0);
+		double slot_w = (double)w / (double)BTN_COUNT;
+		double cy = (double)h * 0.5;
+		double r = (h >= 72) ? 15.0 : ((h <= 64) ? 9.0 : 12.0);
 
-	for (int i = 0; i < BTN_COUNT; i++) {
-		double cx = slot_w * ((double)i + 0.5);
+		for (int i = 0; i < BTN_COUNT; i++) {
+			double cx = slot_w * ((double)i + 0.5);
 
-		if (app->active_btn == i) {
-			cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.14);
-			cairo_arc(cr, cx, cy, (double)h * 0.38, 0, 2.0 * M_PI);
-			cairo_fill(cr);
-		}
-
-		cairo_set_source_rgba(cr, 0.90, 0.92, 0.95, 1.0);
-		cairo_set_line_width(cr, 2.4);
-		cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-		cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-
-		if (i == BTN_BACK) {
-			/* Left triangle (Android Back) */
-			cairo_move_to(cr, cx + r * 0.65, cy - r * 0.95);
-			cairo_line_to(cr, cx - r * 0.85, cy);
-			cairo_line_to(cr, cx + r * 0.65, cy + r * 0.95);
-			cairo_close_path(cr);
-			cairo_stroke(cr);
-		} else if (i == BTN_HOME) {
-			/* Circle (Android Home / Menu) */
-			cairo_arc(cr, cx, cy, r * 0.95, 0, 2.0 * M_PI);
-			cairo_stroke(cr);
-		} else if (i == BTN_RECENTS) {
-			/* Rounded square (Android Recents / Apps) */
-			double s = r * 1.65;
-			cairo_rectangle(cr, cx - s * 0.5, cy - s * 0.5, s, s);
-			cairo_stroke(cr);
-		} else if (i == BTN_KEYBOARD) {
-			/* Compact keyboard glyph */
-			double kw = r * 2.2;
-			double kh = r * 1.45;
-			double kx = cx - kw * 0.5;
-			double ky = cy - kh * 0.5;
-			cairo_rectangle(cr, kx, ky, kw, kh);
-			cairo_stroke(cr);
-			/* Key dots */
-			for (int c = 0; c < 4; c++) {
-				double dx = kx + kw * (0.20 + 0.20 * c);
-				cairo_arc(cr, dx, ky + kh * 0.35, 1.4, 0, 2.0 * M_PI);
+			if (app->active_btn == i) {
+				cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.14);
+				cairo_arc(cr, cx, cy, (double)h * 0.38, 0, 2.0 * M_PI);
 				cairo_fill(cr);
 			}
-			/* Spacebar */
-			cairo_move_to(cr, kx + kw * 0.25, ky + kh * 0.72);
-			cairo_line_to(cr, kx + kw * 0.75, ky + kh * 0.72);
-			cairo_stroke(cr);
+
+			cairo_set_source_rgba(cr, 0.90, 0.92, 0.95, 1.0);
+			cairo_set_line_width(cr, 2.4);
+			cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+			cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+
+			if (i == BTN_BACK) {
+				/* Left triangle (Android Back) */
+				cairo_move_to(cr, cx + r * 0.65, cy - r * 0.95);
+				cairo_line_to(cr, cx - r * 0.85, cy);
+				cairo_line_to(cr, cx + r * 0.65, cy + r * 0.95);
+				cairo_close_path(cr);
+				cairo_stroke(cr);
+			} else if (i == BTN_HOME) {
+				/* Circle (Android Home / Menu) */
+				cairo_arc(cr, cx, cy, r * 0.95, 0, 2.0 * M_PI);
+				cairo_stroke(cr);
+			} else if (i == BTN_RECENTS) {
+				/* Rounded square (Android Recents / Apps) */
+				double s = r * 1.65;
+				cairo_rectangle(cr, cx - s * 0.5, cy - s * 0.5, s, s);
+				cairo_stroke(cr);
+			} else if (i == BTN_KEYBOARD) {
+				/* Compact keyboard glyph */
+				double kw = r * 2.2;
+				double kh = r * 1.45;
+				double kx = cx - kw * 0.5;
+				double ky = cy - kh * 0.5;
+				cairo_rectangle(cr, kx, ky, kw, kh);
+				cairo_stroke(cr);
+				/* Key dots */
+				for (int c = 0; c < 4; c++) {
+					double dx = kx + kw * (0.20 + 0.20 * c);
+					cairo_arc(cr, dx, ky + kh * 0.35, 1.4, 0, 2.0 * M_PI);
+					cairo_fill(cr);
+				}
+				/* Spacebar */
+				cairo_move_to(cr, kx + kw * 0.25, ky + kh * 0.72);
+				cairo_line_to(cr, kx + kw * 0.75, ky + kh * 0.72);
+				cairo_stroke(cr);
+			}
 		}
 	}
 
@@ -338,20 +361,52 @@ static int hit_button(struct navbar_app *app, double x)
 	return idx;
 }
 
+static void set_bottom_hidden(struct navbar_app *app, bool hidden)
+{
+	struct bar_surface *bar = &app->bottom_bar;
+	if (!bar->layer_surface)
+		return;
+	app->bar_hidden = hidden;
+	uint32_t h = hidden ? 16 : bar->target_height;
+	int32_t ez = app->landscape ? 0 : (int32_t)bar->target_height;
+	zwlr_layer_surface_v1_set_size(bar->layer_surface, 0, h);
+	zwlr_layer_surface_v1_set_exclusive_zone(bar->layer_surface, ez);
+	wl_surface_commit(bar->surface);
+	wl_display_flush(app->display);
+}
+
 static void layer_surface_configure(void *data, struct zwlr_layer_surface_v1 *ls,
 				    uint32_t serial, uint32_t w, uint32_t h)
 {
 	struct bar_surface *bar = data;
+	struct navbar_app *app = bar->app;
 	if (w > 0)
 		bar->width = w;
 	if (h > 0)
 		bar->height = h;
 	bar->configured = true;
 	zwlr_layer_surface_v1_ack_configure(ls, serial);
-	if (bar->is_bottom)
+
+	bool is_land = (bar->width > 1000);
+	if (bar->is_bottom) {
+		if (is_land != app->landscape) {
+			app->landscape = is_land;
+			app->autohide_at_ms = is_land ? (now_ms() + 3000) : 0;
+			set_bottom_hidden(app, false);
+		}
 		draw_bottom_bar(bar);
-	else
+	} else {
+		if (is_land != app->top_landscape) {
+			app->top_landscape = is_land;
+			uint32_t th = is_land ? 1 : bar->target_height;
+			int32_t ez = is_land ? 0 : (int32_t)bar->target_height;
+			zwlr_layer_surface_v1_set_size(ls, 0, th);
+			zwlr_layer_surface_v1_set_exclusive_zone(ls, ez);
+			wl_surface_commit(bar->surface);
+			wl_display_flush(app->display);
+		}
 		draw_top_bar(bar);
+	}
 }
 
 static void layer_surface_closed(void *data, struct zwlr_layer_surface_v1 *ls)
@@ -438,6 +493,13 @@ static void touch_down(void *data, struct wl_touch *t, uint32_t serial, uint32_t
 	(void)t; (void)serial; (void)time; (void)y;
 	if (surface != app->bottom_bar.surface)
 		return;
+	if (app->bar_hidden) {
+		set_bottom_hidden(app, false);
+		app->autohide_at_ms = now_ms() + 3500;
+		return;
+	}
+	if (app->landscape)
+		app->autohide_at_ms = now_ms() + 3500;
 	app->touch_active = true;
 	app->touch_id = id;
 	app->highlight_until_ms = 0;
@@ -670,6 +732,11 @@ int main(int argc, char **argv)
 				draw_bottom_bar(&app.bottom_bar);
 			}
 		}
+		if (app.autohide_at_ms > 0 && now_ms() >= app.autohide_at_ms) {
+			app.autohide_at_ms = 0;
+			if (app.landscape && !app.touch_active && !app.bar_hidden)
+				set_bottom_hidden(&app, true);
+		}
 
 		while (wl_display_prepare_read(app.display) != 0) {
 			if (wl_display_dispatch_pending(app.display) < 0) {
@@ -686,9 +753,16 @@ int main(int argc, char **argv)
 		}
 
 		int timeout_ms = -1;
+		int64_t tnow = now_ms();
 		if (app.highlight_until_ms > 0) {
-			int64_t rem = app.highlight_until_ms - now_ms();
+			int64_t rem = app.highlight_until_ms - tnow;
 			timeout_ms = (rem > 0) ? (int)rem : 0;
+		}
+		if (app.autohide_at_ms > 0) {
+			int64_t rem = app.autohide_at_ms - tnow;
+			int t2 = (rem > 0) ? (int)rem : 0;
+			if (timeout_ms < 0 || t2 < timeout_ms)
+				timeout_ms = t2;
 		}
 
 		struct pollfd pfd = { .fd = wl_fd, .events = POLLIN };
