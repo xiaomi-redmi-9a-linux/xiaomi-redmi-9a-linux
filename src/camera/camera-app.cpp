@@ -2,6 +2,11 @@
 #include <X11/Xutil.h>
 #include <X11/extensions/XShm.h>
 #include <X11/keysym.h>
+#include <wayland-client.h>
+#include "xdg-shell-client-protocol.h"
+#include <linux/memfd.h>
+#include <poll.h>
+#include <sys/mman.h>
 #include <algorithm>
 #include <cairo/cairo.h>
 #include <dirent.h>
@@ -854,7 +859,394 @@ struct TouchPinch {
     }
 };
 
-/* ── Main UI + X11/MIT-SHM loop ─────────────────────────────────────────── */
+/* ── Display Backend (X11 MIT-SHM + Wayland wl_shm/xdg_shell) ───────────── */
+
+enum AppKey {
+    APP_KEY_NONE = 0,
+    APP_KEY_ESC,
+    APP_KEY_SPACE,
+    APP_KEY_LEFT,
+    APP_KEY_RIGHT,
+    APP_KEY_C,
+    APP_KEY_G,
+    APP_KEY_F,
+    APP_KEY_PLUS,
+    APP_KEY_MINUS,
+};
+
+struct UiEvent {
+    enum Type { QUIT, RESIZE, TAP, KEY } type;
+    int x = 0, y = 0;
+    int w = 0, h = 0;
+    AppKey key = APP_KEY_NONE;
+};
+
+struct DisplayBackend {
+    bool use_wayland = false;
+    int w = 720, h = 1540;
+    cairo_surface_t *csurf = nullptr;
+    cairo_t *cr = nullptr;
+
+    /* X11 state */
+    Display *xdpy = nullptr;
+    Window xwin = 0;
+    Atom x_wm_delete = 0;
+    XShmSegmentInfo xshminfo{};
+    XImage *ximg = nullptr;
+    GC xgc = nullptr;
+
+    /* Wayland state */
+    wl_display *wdpy = nullptr;
+    wl_registry *wreg = nullptr;
+    wl_compositor *wcomp = nullptr;
+    wl_shm *wshm = nullptr;
+    xdg_wm_base *wm_base = nullptr;
+    wl_seat *wseat = nullptr;
+    wl_pointer *wptr = nullptr;
+    wl_touch *wtouch = nullptr;
+    wl_keyboard *wkbd = nullptr;
+    wl_surface *wsurf = nullptr;
+    xdg_surface *xs = nullptr;
+    xdg_toplevel *xt = nullptr;
+    wl_buffer *wbuf = nullptr;
+    uint8_t *wshm_data = nullptr;
+    size_t wshm_size = 0;
+    int wstride = 0;
+    bool wconfigured = false;
+    int ptr_x = 0, ptr_y = 0;
+    int touch_x = 0, touch_y = 0;
+    std::vector<UiEvent> pending;
+
+    static void xdg_wm_ping(void *, xdg_wm_base *b, uint32_t serial) {
+        xdg_wm_base_pong(b, serial);
+    }
+    static void xdg_surf_cfg(void *data, xdg_surface *s, uint32_t serial) {
+        auto *b = (DisplayBackend *)data;
+        xdg_surface_ack_configure(s, serial);
+        b->wconfigured = true;
+    }
+    static void xdg_top_cfg(void *data, xdg_toplevel *, int32_t width, int32_t height, wl_array *) {
+        auto *b = (DisplayBackend *)data;
+        if (width > 100 && height > 100 && (width != b->w || height != b->h)) {
+            UiEvent ev;
+            ev.type = UiEvent::RESIZE;
+            ev.w = width;
+            ev.h = height;
+            b->pending.push_back(ev);
+        }
+    }
+    static void xdg_top_close(void *data, xdg_toplevel *) {
+        auto *b = (DisplayBackend *)data;
+        UiEvent ev;
+        ev.type = UiEvent::QUIT;
+        b->pending.push_back(ev);
+    }
+    static void xdg_top_bounds(void *, xdg_toplevel *, int32_t, int32_t) {}
+    static void xdg_top_caps(void *, xdg_toplevel *, wl_array *) {}
+    static void ptr_enter(void *, wl_pointer *, uint32_t, wl_surface *, wl_fixed_t, wl_fixed_t) {}
+    static void ptr_leave(void *, wl_pointer *, uint32_t, wl_surface *) {}
+    static void ptr_motion(void *data, wl_pointer *, uint32_t, wl_fixed_t sx, wl_fixed_t sy) {
+        auto *b = (DisplayBackend *)data;
+        b->ptr_x = wl_fixed_to_int(sx);
+        b->ptr_y = wl_fixed_to_int(sy);
+    }
+    static void ptr_button(void *data, wl_pointer *, uint32_t, uint32_t, uint32_t btn, uint32_t state) {
+        auto *b = (DisplayBackend *)data;
+        if (btn == 0x110 && state == WL_POINTER_BUTTON_STATE_PRESSED) {
+            UiEvent ev;
+            ev.type = UiEvent::TAP;
+            ev.x = b->ptr_x;
+            ev.y = b->ptr_y;
+            b->pending.push_back(ev);
+        }
+    }
+    static void ptr_axis(void *, wl_pointer *, uint32_t, uint32_t, wl_fixed_t) {}
+    static void ptr_frame(void *, wl_pointer *) {}
+    static void ptr_axis_source(void *, wl_pointer *, uint32_t) {}
+    static void ptr_axis_stop(void *, wl_pointer *, uint32_t, uint32_t) {}
+    static void ptr_axis_discrete(void *, wl_pointer *, uint32_t, int32_t) {}
+    static void touch_down(void *data, wl_touch *, uint32_t, uint32_t, wl_surface *, int32_t id, wl_fixed_t x, wl_fixed_t y) {
+        auto *b = (DisplayBackend *)data;
+        if (id == 0) {
+            b->touch_x = wl_fixed_to_int(x);
+            b->touch_y = wl_fixed_to_int(y);
+            UiEvent ev;
+            ev.type = UiEvent::TAP;
+            ev.x = b->touch_x;
+            ev.y = b->touch_y;
+            b->pending.push_back(ev);
+        }
+    }
+    static void touch_up(void *, wl_touch *, uint32_t, uint32_t, int32_t) {}
+    static void touch_motion(void *, wl_touch *, uint32_t, int32_t, wl_fixed_t, wl_fixed_t) {}
+    static void touch_frame(void *, wl_touch *) {}
+    static void touch_cancel(void *, wl_touch *) {}
+    static void touch_shape(void *, wl_touch *, int32_t, wl_fixed_t, wl_fixed_t) {}
+    static void touch_orientation(void *, wl_touch *, int32_t, wl_fixed_t) {}
+    static void kbd_keymap(void *, wl_keyboard *, uint32_t, int32_t fd, uint32_t) { close(fd); }
+    static void kbd_enter(void *, wl_keyboard *, uint32_t, wl_surface *, wl_array *) {}
+    static void kbd_leave(void *, wl_keyboard *, uint32_t, wl_surface *) {}
+    static void kbd_key(void *data, wl_keyboard *, uint32_t, uint32_t, uint32_t key, uint32_t state) {
+        if (state != WL_KEYBOARD_KEY_STATE_PRESSED) return;
+        auto *b = (DisplayBackend *)data;
+        UiEvent ev;
+        ev.type = UiEvent::KEY;
+        switch (key) {
+            case 1: case 16: ev.key = APP_KEY_ESC; break;       /* KEY_ESC, KEY_Q */
+            case 57: case 28: ev.key = APP_KEY_SPACE; break;    /* KEY_SPACE, KEY_ENTER */
+            case 105: ev.key = APP_KEY_LEFT; break;             /* KEY_LEFT */
+            case 106: ev.key = APP_KEY_RIGHT; break;            /* KEY_RIGHT */
+            case 46: ev.key = APP_KEY_C; break;                 /* KEY_C */
+            case 34: ev.key = APP_KEY_G; break;                 /* KEY_G */
+            case 33: ev.key = APP_KEY_F; break;                 /* KEY_F */
+            case 13: case 78: ev.key = APP_KEY_PLUS; break;     /* KEY_EQUAL, KEY_KPPLUS */
+            case 12: case 74: ev.key = APP_KEY_MINUS; break;    /* KEY_MINUS, KEY_KPMINUS */
+            default: return;
+        }
+        b->pending.push_back(ev);
+    }
+    static void kbd_modifiers(void *, wl_keyboard *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}
+    static void kbd_repeat(void *, wl_keyboard *, int32_t, int32_t) {}
+
+    static void seat_caps(void *data, wl_seat *seat, uint32_t caps) {
+        auto *b = (DisplayBackend *)data;
+        static const wl_pointer_listener pl = { ptr_enter, ptr_leave, ptr_motion, ptr_button, ptr_axis, ptr_frame, ptr_axis_source, ptr_axis_stop, ptr_axis_discrete };
+        static const wl_touch_listener tl = { touch_down, touch_up, touch_motion, touch_frame, touch_cancel, touch_shape, touch_orientation };
+        static const wl_keyboard_listener kl = { kbd_keymap, kbd_enter, kbd_leave, kbd_key, kbd_modifiers, kbd_repeat };
+        if ((caps & WL_SEAT_CAPABILITY_POINTER) && !b->wptr) {
+            b->wptr = wl_seat_get_pointer(seat);
+            wl_pointer_add_listener(b->wptr, &pl, b);
+        }
+        if ((caps & WL_SEAT_CAPABILITY_TOUCH) && !b->wtouch) {
+            b->wtouch = wl_seat_get_touch(seat);
+            wl_touch_add_listener(b->wtouch, &tl, b);
+        }
+        if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !b->wkbd) {
+            b->wkbd = wl_seat_get_keyboard(seat);
+            wl_keyboard_add_listener(b->wkbd, &kl, b);
+        }
+    }
+    static void seat_name(void *, wl_seat *, const char *) {}
+
+    static void reg_global(void *data, wl_registry *reg, uint32_t name, const char *iface, uint32_t ver) {
+        auto *b = (DisplayBackend *)data;
+        static const xdg_wm_base_listener wml = { xdg_wm_ping };
+        static const wl_seat_listener sl = { seat_caps, seat_name };
+        if (strcmp(iface, wl_compositor_interface.name) == 0) {
+            b->wcomp = (wl_compositor *)wl_registry_bind(reg, name, &wl_compositor_interface, std::min(ver, 4u));
+        } else if (strcmp(iface, wl_shm_interface.name) == 0) {
+            b->wshm = (wl_shm *)wl_registry_bind(reg, name, &wl_shm_interface, 1);
+        } else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
+            b->wm_base = (xdg_wm_base *)wl_registry_bind(reg, name, &xdg_wm_base_interface, 1);
+            xdg_wm_base_add_listener(b->wm_base, &wml, b);
+        } else if (strcmp(iface, wl_seat_interface.name) == 0) {
+            b->wseat = (wl_seat *)wl_registry_bind(reg, name, &wl_seat_interface, std::min(ver, 5u));
+            wl_seat_add_listener(b->wseat, &sl, b);
+        }
+    }
+    static void reg_remove(void *, wl_registry *, uint32_t) {}
+
+    bool alloc_buffer(int nw, int nh) {
+        if (cr) { cairo_destroy(cr); cr = nullptr; }
+        if (csurf) { cairo_surface_destroy(csurf); csurf = nullptr; }
+        w = nw;
+        h = nh;
+        if (!use_wayland) {
+            if (ximg) {
+                XShmDetach(xdpy, &xshminfo);
+                XSync(xdpy, False);
+                shmdt(xshminfo.shmaddr);
+                XDestroyImage(ximg);
+                ximg = nullptr;
+            }
+            int screen = DefaultScreen(xdpy);
+            ximg = XShmCreateImage(xdpy, DefaultVisual(xdpy, screen), DefaultDepth(xdpy, screen),
+                                   ZPixmap, nullptr, &xshminfo, (unsigned)w, (unsigned)h);
+            xshminfo.shmid = shmget(IPC_PRIVATE, (size_t)ximg->bytes_per_line * h, IPC_CREAT | 0666);
+            xshminfo.shmaddr = ximg->data = (char *)shmat(xshminfo.shmid, nullptr, 0);
+            xshminfo.readOnly = False;
+            XShmAttach(xdpy, &xshminfo);
+            XSync(xdpy, False);
+            shmctl(xshminfo.shmid, IPC_RMID, nullptr);
+            csurf = cairo_image_surface_create_for_data(
+                (unsigned char *)ximg->data, CAIRO_FORMAT_RGB24, w, h, ximg->bytes_per_line);
+            cr = cairo_create(csurf);
+            return true;
+        } else {
+            if (wbuf) { wl_buffer_destroy(wbuf); wbuf = nullptr; }
+            if (wshm_data) { munmap(wshm_data, wshm_size); wshm_data = nullptr; }
+            wstride = w * 4;
+            wshm_size = (size_t)wstride * (size_t)h;
+            int fd = memfd_create("camera-app-shm", MFD_CLOEXEC);
+            if (fd < 0 || ftruncate(fd, (off_t)wshm_size) < 0) {
+                if (fd >= 0) close(fd);
+                return false;
+            }
+            wshm_data = (uint8_t *)mmap(nullptr, wshm_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            if (wshm_data == MAP_FAILED) { wshm_data = nullptr; close(fd); return false; }
+            wl_shm_pool *pool = wl_shm_create_pool(wshm, fd, (int32_t)wshm_size);
+            wbuf = wl_shm_pool_create_buffer(pool, 0, w, h, wstride, WL_SHM_FORMAT_XRGB8888);
+            wl_shm_pool_destroy(pool);
+            close(fd);
+            csurf = cairo_image_surface_create_for_data(
+                wshm_data, CAIRO_FORMAT_RGB24, w, h, wstride);
+            cr = cairo_create(csurf);
+            return true;
+        }
+    }
+
+    bool init() {
+        const char *disp = getenv("DISPLAY");
+        const char *wdisp = getenv("WAYLAND_DISPLAY");
+        if (wdisp && *wdisp && (!disp || !*disp)) {
+            use_wayland = true;
+        } else if (disp && *disp) {
+            xdpy = XOpenDisplay(nullptr);
+            if (!xdpy && wdisp && *wdisp) use_wayland = true;
+        } else if (wdisp && *wdisp) {
+            use_wayland = true;
+        }
+
+        if (!use_wayland) {
+            if (!xdpy) {
+                fprintf(stderr, "Cannot open X11 display.\n");
+                return false;
+            }
+            int screen = DefaultScreen(xdpy);
+            w = DisplayWidth(xdpy, screen);
+            h = DisplayHeight(xdpy, screen);
+            if (w <= 0) w = 720;
+            if (h <= 0) h = 1540;
+            xwin = XCreateSimpleWindow(xdpy, RootWindow(xdpy, screen), 0, 0,
+                                       (unsigned)w, (unsigned)h, 0,
+                                       BlackPixel(xdpy, screen), BlackPixel(xdpy, screen));
+            XStoreName(xdpy, xwin, "Camera");
+            XSelectInput(xdpy, xwin, ExposureMask | ButtonPressMask | KeyPressMask | StructureNotifyMask);
+            XMapRaised(xdpy, xwin);
+            x_wm_delete = XInternAtom(xdpy, "WM_DELETE_WINDOW", False);
+            XSetWMProtocols(xdpy, xwin, &x_wm_delete, 1);
+            xgc = XCreateGC(xdpy, xwin, 0, nullptr);
+            return alloc_buffer(w, h);
+        }
+
+        wdpy = wl_display_connect(nullptr);
+        if (!wdpy) {
+            fprintf(stderr, "Cannot open Wayland display.\n");
+            return false;
+        }
+        static const wl_registry_listener rl = { reg_global, reg_remove };
+        wreg = wl_display_get_registry(wdpy);
+        wl_registry_add_listener(wreg, &rl, this);
+        wl_display_roundtrip(wdpy);
+        if (!wcomp || !wshm || !wm_base) {
+            fprintf(stderr, "Missing Wayland globals (compositor/shm/xdg_wm_base).\n");
+            return false;
+        }
+        wsurf = wl_compositor_create_surface(wcomp);
+        xs = xdg_wm_base_get_xdg_surface(wm_base, wsurf);
+        static const xdg_surface_listener xsl = { xdg_surf_cfg };
+        xdg_surface_add_listener(xs, &xsl, this);
+        xt = xdg_surface_get_toplevel(xs);
+        static const xdg_toplevel_listener xtl = { xdg_top_cfg, xdg_top_close, xdg_top_bounds, xdg_top_caps };
+        xdg_toplevel_add_listener(xt, &xtl, this);
+        xdg_toplevel_set_title(xt, "Camera");
+        xdg_toplevel_set_app_id(xt, "camera-app");
+        wl_surface_commit(wsurf);
+        while (!wconfigured) wl_display_dispatch(wdpy);
+        if (!pending.empty()) {
+            for (const auto &ev : pending) {
+                if (ev.type == UiEvent::RESIZE) { w = ev.w; h = ev.h; }
+            }
+            pending.clear();
+        }
+        if (w <= 100 || h <= 100) { w = 480; h = 1020; }
+        return alloc_buffer(w, h);
+    }
+
+    void poll_events(std::vector<UiEvent> &out) {
+        out.clear();
+        if (!use_wayland) {
+            while (XPending(xdpy)) {
+                XEvent ev;
+                XNextEvent(xdpy, &ev);
+                if (ev.type == ClientMessage && (Atom)ev.xclient.data.l[0] == x_wm_delete) {
+                    out.push_back({UiEvent::QUIT, 0, 0, 0, 0, APP_KEY_NONE});
+                } else if (ev.type == ConfigureNotify &&
+                           (ev.xconfigure.width != w || ev.xconfigure.height != h) &&
+                           ev.xconfigure.width > 100 && ev.xconfigure.height > 100) {
+                    out.push_back({UiEvent::RESIZE, 0, 0, ev.xconfigure.width, ev.xconfigure.height, APP_KEY_NONE});
+                } else if (ev.type == KeyPress) {
+                    KeySym ks = XLookupKeysym(&ev.xkey, 0);
+                    AppKey ak = APP_KEY_NONE;
+                    if (ks == XK_Escape || ks == XK_q || ks == XK_Q) ak = APP_KEY_ESC;
+                    else if (ks == XK_space || ks == XK_Return) ak = APP_KEY_SPACE;
+                    else if (ks == XK_Left) ak = APP_KEY_LEFT;
+                    else if (ks == XK_Right) ak = APP_KEY_RIGHT;
+                    else if (ks == XK_c || ks == XK_C) ak = APP_KEY_C;
+                    else if (ks == XK_g || ks == XK_G) ak = APP_KEY_G;
+                    else if (ks == XK_f || ks == XK_F) ak = APP_KEY_F;
+                    else if (ks == XK_plus || ks == XK_equal) ak = APP_KEY_PLUS;
+                    else if (ks == XK_minus) ak = APP_KEY_MINUS;
+                    if (ak != APP_KEY_NONE) out.push_back({UiEvent::KEY, 0, 0, 0, 0, ak});
+                } else if (ev.type == ButtonPress && ev.xbutton.button == Button1) {
+                    out.push_back({UiEvent::TAP, ev.xbutton.x, ev.xbutton.y, 0, 0, APP_KEY_NONE});
+                }
+            }
+            return;
+        }
+        wl_display_dispatch_pending(wdpy);
+        wl_display_flush(wdpy);
+        struct pollfd pfd = { wl_display_get_fd(wdpy), POLLIN, 0 };
+        if (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
+            wl_display_dispatch(wdpy);
+        }
+        out.swap(pending);
+    }
+
+    void present(int x, int y, int pw, int ph) {
+        if (!use_wayland) {
+            XShmPutImage(xdpy, xwin, xgc, ximg, x, y, x, y, (unsigned)pw, (unsigned)ph, False);
+            XFlush(xdpy);
+            return;
+        }
+        wl_surface_attach(wsurf, wbuf, 0, 0);
+        wl_surface_damage_buffer(wsurf, x, y, pw, ph);
+        wl_surface_commit(wsurf);
+        wl_display_flush(wdpy);
+    }
+
+    void destroy() {
+        if (cr) { cairo_destroy(cr); cr = nullptr; }
+        if (csurf) { cairo_surface_destroy(csurf); csurf = nullptr; }
+        if (!use_wayland) {
+            if (ximg) {
+                XShmDetach(xdpy, &xshminfo);
+                shmdt(xshminfo.shmaddr);
+                XDestroyImage(ximg);
+            }
+            if (xgc) XFreeGC(xdpy, xgc);
+            if (xwin) XDestroyWindow(xdpy, xwin);
+            if (xdpy) XCloseDisplay(xdpy);
+        } else {
+            if (wbuf) wl_buffer_destroy(wbuf);
+            if (wshm_data) munmap(wshm_data, wshm_size);
+            if (xt) xdg_toplevel_destroy(xt);
+            if (xs) xdg_surface_destroy(xs);
+            if (wsurf) wl_surface_destroy(wsurf);
+            if (wptr) wl_pointer_destroy(wptr);
+            if (wtouch) wl_touch_destroy(wtouch);
+            if (wkbd) wl_keyboard_destroy(wkbd);
+            if (wseat) wl_seat_destroy(wseat);
+            if (wm_base) xdg_wm_base_destroy(wm_base);
+            if (wshm) wl_shm_destroy(wshm);
+            if (wcomp) wl_compositor_destroy(wcomp);
+            if (wreg) wl_registry_destroy(wreg);
+            if (wdpy) wl_display_disconnect(wdpy);
+        }
+    }
+};
+
+/* ── Main UI + Display Loop ─────────────────────────────────────────────── */
 
 int main() {
     if (!init_hidl_globals()) {
@@ -862,41 +1254,12 @@ int main() {
         return 1;
     }
 
-    Display *dpy = XOpenDisplay(nullptr);
-    if (!dpy) {
-        fprintf(stderr, "Cannot open X11 display.\n");
-        return 1;
-    }
-    int screen = DefaultScreen(dpy);
-    int win_w = DisplayWidth(dpy, screen);
-    int win_h = DisplayHeight(dpy, screen);
-    if (win_w <= 0) win_w = 720;
-    if (win_h <= 0) win_h = 1540;
-
-    Window win = XCreateSimpleWindow(dpy, RootWindow(dpy, screen), 0, 0,
-                                     (unsigned)win_w, (unsigned)win_h, 0,
-                                     BlackPixel(dpy, screen), BlackPixel(dpy, screen));
-    XStoreName(dpy, win, "Camera");
-    XSelectInput(dpy, win, ExposureMask | ButtonPressMask | KeyPressMask | StructureNotifyMask);
-    XMapRaised(dpy, win);
-
-    Atom wm_delete = XInternAtom(dpy, "WM_DELETE_WINDOW", False);
-    XSetWMProtocols(dpy, win, &wm_delete, 1);
-
-    XShmSegmentInfo shminfo{};
-    XImage *ximg = XShmCreateImage(dpy, DefaultVisual(dpy, screen), DefaultDepth(dpy, screen),
-                                   ZPixmap, nullptr, &shminfo, (unsigned)win_w, (unsigned)win_h);
-    shminfo.shmid = shmget(IPC_PRIVATE, (size_t)ximg->bytes_per_line * win_h, IPC_CREAT | 0666);
-    shminfo.shmaddr = ximg->data = (char *)shmat(shminfo.shmid, nullptr, 0);
-    shminfo.readOnly = False;
-    XShmAttach(dpy, &shminfo);
-    XSync(dpy, False);
-    shmctl(shminfo.shmid, IPC_RMID, nullptr);
-
-    GC gc = XCreateGC(dpy, win, 0, nullptr);
-    cairo_surface_t *csurf = cairo_image_surface_create_for_data(
-        (unsigned char *)ximg->data, CAIRO_FORMAT_RGB24, win_w, win_h, ximg->bytes_per_line);
-    cairo_t *cr = cairo_create(csurf);
+    DisplayBackend ui;
+    if (!ui.init()) return 1;
+    int &win_w = ui.w;
+    int &win_h = ui.h;
+    cairo_surface_t *&csurf = ui.csurf;
+    cairo_t *&cr = ui.cr;
 
     CameraSession cam;
     int cur_cam = 0;
@@ -964,57 +1327,37 @@ int main() {
         }
     };
 
+    std::vector<UiEvent> events;
     while (running) {
         bool do_capture = false;
         bool do_flip = false;
 
-        while (XPending(dpy)) {
-            XEvent ev;
-            XNextEvent(dpy, &ev);
-            if (ev.type == ClientMessage && (Atom)ev.xclient.data.l[0] == wm_delete) {
+        ui.poll_events(events);
+        for (const auto &ev : events) {
+            if (ev.type == UiEvent::QUIT) {
                 running = false;
-            } else if (ev.type == ConfigureNotify &&
-                       (ev.xconfigure.width != win_w || ev.xconfigure.height != win_h) &&
-                       ev.xconfigure.width > 100 && ev.xconfigure.height > 100) {
+            } else if (ev.type == UiEvent::RESIZE) {
                 ui_dirty = true;
-                win_w = ev.xconfigure.width;
-                win_h = ev.xconfigure.height;
-                cairo_destroy(cr);
-                cairo_surface_destroy(csurf);
-                XShmDetach(dpy, &shminfo);
-                XSync(dpy, False);
-                shmdt(shminfo.shmaddr);
-                XDestroyImage(ximg);
-                ximg = XShmCreateImage(dpy, DefaultVisual(dpy, screen), DefaultDepth(dpy, screen),
-                                       ZPixmap, nullptr, &shminfo, (unsigned)win_w, (unsigned)win_h);
-                shminfo.shmid = shmget(IPC_PRIVATE, (size_t)ximg->bytes_per_line * win_h, IPC_CREAT | 0666);
-                shminfo.shmaddr = ximg->data = (char *)shmat(shminfo.shmid, nullptr, 0);
-                shminfo.readOnly = False;
-                XShmAttach(dpy, &shminfo);
-                XSync(dpy, False);
-                shmctl(shminfo.shmid, IPC_RMID, nullptr);
-                csurf = cairo_image_surface_create_for_data(
-                    (unsigned char *)ximg->data, CAIRO_FORMAT_RGB24, win_w, win_h, ximg->bytes_per_line);
-                cr = cairo_create(csurf);
-            } else if (ev.type == KeyPress) {
+                ui.alloc_buffer(ev.w, ev.h);
+            } else if (ev.type == UiEvent::KEY) {
                 ui_dirty = true;
-                KeySym ks = XLookupKeysym(&ev.xkey, 0);
+                AppKey ak = ev.key;
                 if (viewing_photo) {
-                    if (ks == XK_Escape || ks == XK_q || ks == XK_Q) viewing_photo = false;
-                    else if (ks == XK_Left) load_gallery_item(gallery_idx - 1);
-                    else if (ks == XK_Right) load_gallery_item(gallery_idx + 1);
+                    if (ak == APP_KEY_ESC) viewing_photo = false;
+                    else if (ak == APP_KEY_LEFT) load_gallery_item(gallery_idx - 1);
+                    else if (ak == APP_KEY_RIGHT) load_gallery_item(gallery_idx + 1);
                 } else {
-                    if (ks == XK_Escape || ks == XK_q || ks == XK_Q) running = false;
-                    else if (ks == XK_space || ks == XK_Return) {
+                    if (ak == APP_KEY_ESC) running = false;
+                    else if (ak == APP_KEY_SPACE) {
                         if (timer_sec > 0 && timer_rem == 0) {
                             timer_rem = timer_sec;
                             timer_last_tick = time(nullptr);
                         } else {
                             do_capture = true;
                         }
-                    } else if (ks == XK_c || ks == XK_C) do_flip = true;
-                    else if (ks == XK_g || ks == XK_G) show_grid = !show_grid;
-                    else if (ks == XK_f || ks == XK_F) {
+                    } else if (ak == APP_KEY_C) do_flip = true;
+                    else if (ak == APP_KEY_G) show_grid = !show_grid;
+                    else if (ak == APP_KEY_F) {
                         if (cur_cam == 0) {
                             flash_mode = (flash_mode + 1) % 3;
                             set_torch_led(flash_mode == 2);
@@ -1022,15 +1365,15 @@ int main() {
                             toast_msg = fn[flash_mode];
                             toast_frames = 25;
                         }
-                    } else if (ks == XK_plus || ks == XK_equal) {
+                    } else if (ak == APP_KEY_PLUS) {
                         zoom_factor = std::min(6.0, zoom_factor + 0.5);
-                    } else if (ks == XK_minus) {
+                    } else if (ak == APP_KEY_MINUS) {
                         zoom_factor = std::max(1.0, zoom_factor - 0.5);
                     }
                 }
-            } else if (ev.type == ButtonPress && ev.xbutton.button == Button1) {
+            } else if (ev.type == UiEvent::TAP) {
                 ui_dirty = true;
-                int bx = ev.xbutton.x, by = ev.xbutton.y;
+                int bx = ev.x, by = ev.y;
                 if (viewing_photo) {
                     int bar_y = win_h - 110;
                     if (by >= bar_y) {
@@ -1196,8 +1539,7 @@ int main() {
                 cairo_show_text(cr, gbtns[gi]);
             }
 
-            XShmPutImage(dpy, win, gc, ximg, 0, 0, 0, 0, (unsigned)win_w, (unsigned)win_h, False);
-            XFlush(dpy);
+            ui.present(0, 0, win_w, win_h);
             usleep(30000);
             continue;
         }
@@ -1354,8 +1696,7 @@ int main() {
             }
 
             if (!redraw_bars) {
-                XShmPutImage(dpy, win, gc, ximg, dst_x, dst_y, dst_x, dst_y, (unsigned)dst_w, (unsigned)dst_h, False);
-                XFlush(dpy);
+                ui.present(dst_x, dst_y, dst_w, dst_h);
                 continue;
             }
             ui_dirty = (toast_frames > 0 || flash_frames > 0 || focus_frames > 0 || timer_rem > 0);
@@ -1509,8 +1850,7 @@ int main() {
             cairo_move_to(cr, cx_flip - 16, cy + 68);
             cairo_show_text(cr, "Flip");
 
-            XShmPutImage(dpy, win, gc, ximg, 0, 0, 0, 0, (unsigned)win_w, (unsigned)win_h, False);
-            XFlush(dpy);
+            ui.present(0, 0, win_w, win_h);
         } else {
             usleep(30000);
         }
@@ -1519,13 +1859,6 @@ int main() {
     set_torch_led(false);
     pinch.close_ts();
     cam.close();
-    cairo_destroy(cr);
-    cairo_surface_destroy(csurf);
-    XShmDetach(dpy, &shminfo);
-    shmdt(shminfo.shmaddr);
-    XDestroyImage(ximg);
-    XFreeGC(dpy, gc);
-    XDestroyWindow(dpy, win);
-    XCloseDisplay(dpy);
+    ui.destroy();
     return 0;
 }
