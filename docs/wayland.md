@@ -1,6 +1,6 @@
 # Wayland Compositor (Sxmo + Sway) on Xiaomi Redmi 9A (`blossom`)
 
-Status: **Working** (`sway` 1.12-rc3 / `wlroots` 0.20.0 on `vkms` -> `mtkfb`, CPU `pixman` renderer).
+Status: **Working** (`sway` 1.12-rc3 / `wlroots` 0.20.2 on `vkms` -> zero-copy `DISP_OVL`, **PowerVR GE8320 `gles2` renderer**).
 
 ---
 
@@ -12,14 +12,14 @@ Sway runs on `/dev/dri/card0` (`vkms`, configured for `720x1600 @ 60Hz`) with a 
   * `vkms_gem_get_ovl_mva()` pins the `vkms` GEM pages, maps the `sg_table` to an M4U MVA on `M4U_PORT_DISP_OVL0`, and cleans CPU D-cache (`dma_sync_sg_for_device`) before scanout.
   * `vkms_primary_plane_update()` queues the framebuffer to `vkms_ovl_work_fn()`, which calls `primary_display_config_input_multiple()` (`DISP_FORMAT_BGRA8888` for `XRGB8888`/`ARGB8888`, `src_pitch = fb->pitches[0] >> 2`) and `primary_display_trigger()` directly — zero CPU pixel copy and zero CPU R/B channel swap (with `vkms_fbdev_copy_fallback()` kept if M4U is unavailable).
   * `wl2fb` (`/etc/sway/config.d/00-wl2fb.conf`) must be **disabled** (moved to `/etc/sway/00-wl2fb.conf.disabled`). Leaving `wl2fb` running alongside `vkms` causes `wlr-screencopy` CPU overhead, `libinput` lag, and `/dev/fb0` `yoffset` panning conflicts.
-* **Compositor renderer (`pixman` + `drm_dumb`):**
+* **Compositor renderer (`gles2` on PowerVR Rogue GE8320):**
   * `/etc/tinydm.d/env-wayland.d/10-vkms.conf` sets:
     * `WLR_BACKENDS=drm,libinput`
     * `WLR_DRM_DEVICES=/dev/dri/card0`
-    * `WLR_RENDERER=pixman`
+    * `WLR_RENDERER=gles2`
     * `LIBSEAT_BACKEND=seatd`
     * `KEYBOARD=wvkbd-mobintl`
-  * CPU usage is ~97% idle at rest.
+  * `wlroots` allocates `720x1600` `XR24` `LINEAR` GBM/dumb buffers, imports them into PowerVR EGL via `EGL_EXT_image_dma_buf_import` (`EGLImageKHR` → GLES2 FBO), composites on the **PowerVR Rogue GE8320** GPU, and commits to `vkms` → zero-copy `DISP_OVL`.
 
 ---
 
@@ -40,7 +40,10 @@ Sway runs on `/dev/dri/card0` (`vkms`, configured for `720x1600 @ 60Hz`) with a 
 ## 3. GPU Acceleration Status under Wayland
 
 * **PowerVR GE8320 EGL/GLES 3.2 (`1.13@5776728`):** Works directly via `libhybris` (`HYBRIS_EGLPLATFORM=null gpu_fps_benchmark`).
-* **Sway `WLR_RENDERER=gles2`:** Not supported; `wlroots` requires `EGL_KHR_platform_gbm` (`libgbm`) or `EGL_EXT_platform_device` + `EGL_MESA_image_dma_buf_export`, whereas PowerVR's Android EGL only exposes `EGL_KHR_platform_android`.
+* **Sway `WLR_RENDERER=gles2` (Working):**
+  * `libhybris/hybris/egl/egl.c` exposes `EGL_EXT_platform_device` (`eglQueryDevicesEXT`, `eglQueryDeviceStringEXT`, `eglQueryDisplayAttribEXT`, `EGL_PLATFORM_DEVICE_EXT`) and falls back to `eglGetProcAddress` for `eglCreateImageKHR` / `eglDestroyImageKHR` / `glEGLImageTargetTexture2DOES` / `glEGLImageTargetRenderbufferStorageOES`.
+  * `libhybris/hybris/glesv2/glesv2.c` appends `GL_EXT_unpack_subimage` to `glGetString(GL_EXTENSIONS)` (PowerVR ES 3.2 supports `GL_UNPACK_ROW_LENGTH` / `SKIP_*` in core).
+  * Unmodified Alpine `sway` / `wlroots0.20` (`0.20.2-r0`) creates the `PowerVR Rogue GE8320` GLES2 renderer (`OpenGL ES 3.2 build 1.13@5776728`) and renders into `GBM` `XR24` DMA-BUF FBOs.
 * **Wayland GLES2 clients (`es2gears_wayland`):** `eglplatform_wayland.so` fails with `android_wlegl_interface: symbol not found` (and `wlroots` does not implement `android_wlegl`).
 * **Vulkan (`vulkan-loader-1.4.347` + `redmi9a-pvr.json`):**
   * **Working:** Built a minimal Khronos ICD bridge ([pvr-vk-icd.c](../src/gpu/pvr-vk-icd.c) → `/usr/lib/libhybris-pvr-icd.so`) that opens `/vendor/lib64/hw/vulkan.mt6765.so` (`hwvulkan_device_t`) directly via `libhardware.so.2` (`hw_get_module("vulkan", ...)`) and exports `vk_icdNegotiateLoaderICDInterfaceVersion` + `vk_icdGetInstanceProcAddr` (avoiding the Android loader dispatch conflict).
