@@ -7,7 +7,7 @@ FFS_DIR="/dev/ffs-mtp"
 PIDFILE="/run/umtprd.pid"
 
 is_enabled() {
-	[ -L "$GADGET/configs/c.1/ffs.mtp" ] && [ -s "$GADGET/UDC" ] && pgrep -x umtprd >/dev/null 2>&1
+	[ -L "$GADGET/configs/c.1/ffs.mtp" ] && [ -s "$GADGET/UDC" ]
 }
 
 start_mtp() {
