@@ -469,7 +469,7 @@ case "$ACTION" in
 		exit 0
 		;;
 	"uptopedge")
-		sxmo_dmenu.sh close
+		# Avoid closing bemenu when scrolling up near the top edge
 		dunstctl close-all
 		exit 0
 		;;

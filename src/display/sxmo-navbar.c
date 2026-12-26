@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <cairo/cairo.h>
@@ -61,9 +62,17 @@ struct navbar_app {
 	int active_btn;
 	int touch_id;
 	bool touch_active;
+	int64_t highlight_until_ms;
 
 	bool closed;
 };
+
+static int64_t now_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
 
 static int create_shm_file(size_t size)
 {
@@ -161,10 +170,9 @@ static void trigger_button(int btn)
 	}
 	case BTN_KEYBOARD:
 		run_cmd_async(
-			"KEYBOARD=\"${KEYBOARD:-wvkbd-mobintl}\" "
-			"KEYBOARD_ARGS=\"${KEYBOARD_ARGS:--H 480 -L 280 --fn 'Sans 20'}\" "
-			"SXMO_WM=\"${SXMO_WM:-sway}\" "
-			"sxmo_keyboard.sh toggle >/dev/null 2>&1"
+			"if pgrep -x wvkbd-mobintl >/dev/null 2>&1; then "
+			"pkill -x wvkbd-mobintl; "
+			"else wvkbd-mobintl -H 480 -L 280 --fn 'Sans 20' >/dev/null 2>&1 & fi"
 		);
 		break;
 	default:
@@ -432,6 +440,7 @@ static void touch_down(void *data, struct wl_touch *t, uint32_t serial, uint32_t
 		return;
 	app->touch_active = true;
 	app->touch_id = id;
+	app->highlight_until_ms = 0;
 	app->active_btn = hit_button(app, wl_fixed_to_double(x));
 	draw_bottom_bar(&app->bottom_bar);
 }
@@ -445,10 +454,14 @@ static void touch_up(void *data, struct wl_touch *t, uint32_t serial, uint32_t t
 		return;
 	int btn = app->active_btn;
 	app->touch_active = false;
-	app->active_btn = BTN_NONE;
-	draw_bottom_bar(&app->bottom_bar);
-	if (btn != BTN_NONE)
+	if (btn != BTN_NONE) {
+		app->highlight_until_ms = now_ms() + 120;
 		trigger_button(btn);
+	} else {
+		app->active_btn = BTN_NONE;
+		app->highlight_until_ms = 0;
+		draw_bottom_bar(&app->bottom_bar);
+	}
 }
 
 static void touch_motion(void *data, struct wl_touch *t, uint32_t time,
@@ -648,10 +661,51 @@ int main(int argc, char **argv)
 
 	wl_display_roundtrip(app.display);
 
+	int wl_fd = wl_display_get_fd(app.display);
 	while (!app.closed) {
-		if (wl_display_flush(app.display) < 0 && errno != EAGAIN)
+		if (app.highlight_until_ms > 0 && now_ms() >= app.highlight_until_ms) {
+			app.highlight_until_ms = 0;
+			if (!app.touch_active && app.active_btn != BTN_NONE) {
+				app.active_btn = BTN_NONE;
+				draw_bottom_bar(&app.bottom_bar);
+			}
+		}
+
+		while (wl_display_prepare_read(app.display) != 0) {
+			if (wl_display_dispatch_pending(app.display) < 0) {
+				app.closed = true;
+				break;
+			}
+		}
+		if (app.closed)
 			break;
-		if (wl_display_dispatch(app.display) < 0)
+
+		if (wl_display_flush(app.display) < 0 && errno != EAGAIN) {
+			wl_display_cancel_read(app.display);
+			break;
+		}
+
+		int timeout_ms = -1;
+		if (app.highlight_until_ms > 0) {
+			int64_t rem = app.highlight_until_ms - now_ms();
+			timeout_ms = (rem > 0) ? (int)rem : 0;
+		}
+
+		struct pollfd pfd = { .fd = wl_fd, .events = POLLIN };
+		int ret = poll(&pfd, 1, timeout_ms);
+		if (ret < 0) {
+			wl_display_cancel_read(app.display);
+			if (errno == EINTR)
+				continue;
+			break;
+		}
+		if (ret > 0 && (pfd.revents & POLLIN)) {
+			if (wl_display_read_events(app.display) < 0)
+				break;
+		} else {
+			wl_display_cancel_read(app.display);
+		}
+		if (wl_display_dispatch_pending(app.display) < 0)
 			break;
 	}
 
