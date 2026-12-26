@@ -71,6 +71,9 @@ mpv_fallback() {
 	# XVideo is smoother on this panel; plain X11 remains as a fallback because
 	# mpv's gpu/x11egl output cannot initialize a GL context on this stack.
 	if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then
+		if mpv $MPV_AO --vo=gpu --gpu-api=vulkan --ytdl-format="$YOUTUBE_FORMAT" "$@"; then
+			exit 0
+		fi
 		exec mpv $MPV_AO --vo=wlshm --ytdl-format="$YOUTUBE_FORMAT" "$@"
 	fi
 	if mpv $MPV_AO --vo=xv --ytdl-format="$YOUTUBE_FORMAT" "$@"; then
