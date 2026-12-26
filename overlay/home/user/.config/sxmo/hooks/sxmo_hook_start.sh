@@ -56,8 +56,8 @@ sxmo_hook_statusbar.sh all
 sxmo_jobs.sh start statusbar_periodics sxmo_run_aligned.sh 60 \
 	sxmo_hook_statusbar.sh periodics
 
-# dunst is required for warnings.
-superctl start dunst
+# dunst is required for warnings (skip superd duplicate if D-Bus already started it).
+pgrep -x dunst >/dev/null || superctl start dunst
 
 # start adaptive brightness at boot
 # superctl start sxmo_adaptivebrightness
