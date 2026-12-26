@@ -67,6 +67,9 @@ struct navbar_app {
 	bool top_landscape;
 	bool bar_hidden;
 	int64_t autohide_at_ms;
+	bool peek_tracking;
+	double peek_start_y;
+	int64_t last_peek_tap_ms;
 
 	bool closed;
 };
@@ -372,8 +375,8 @@ static void set_bottom_hidden(struct navbar_app *app, bool hidden)
 		: (ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
 		   ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
 		   ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
-	uint32_t w = hidden ? 260 : 0;
-	uint32_t h = hidden ? 18 : bar->target_height;
+	uint32_t w = hidden ? 240 : 0;
+	uint32_t h = hidden ? 20 : bar->target_height;
 	int32_t ez = app->landscape ? 0 : (int32_t)bar->target_height;
 	zwlr_layer_surface_v1_set_anchor(bar->layer_surface, anchor);
 	zwlr_layer_surface_v1_set_size(bar->layer_surface, w, h);
@@ -499,12 +502,22 @@ static void touch_down(void *data, struct wl_touch *t, uint32_t serial, uint32_t
 		       struct wl_surface *surface, int32_t id, wl_fixed_t x, wl_fixed_t y)
 {
 	struct navbar_app *app = data;
-	(void)t; (void)serial; (void)time; (void)y;
+	(void)t; (void)serial; (void)time;
 	if (surface != app->bottom_bar.surface)
 		return;
 	if (app->bar_hidden) {
-		set_bottom_hidden(app, false);
-		app->autohide_at_ms = now_ms() + 3500;
+		int64_t now = now_ms();
+		if (app->last_peek_tap_ms > 0 && (now - app->last_peek_tap_ms) <= 450) {
+			app->last_peek_tap_ms = 0;
+			app->peek_tracking = false;
+			set_bottom_hidden(app, false);
+			app->autohide_at_ms = now + 3500;
+			return;
+		}
+		app->last_peek_tap_ms = now;
+		app->peek_tracking = true;
+		app->touch_id = id;
+		app->peek_start_y = wl_fixed_to_double(y);
 		return;
 	}
 	if (app->landscape)
@@ -521,6 +534,7 @@ static void touch_up(void *data, struct wl_touch *t, uint32_t serial, uint32_t t
 {
 	struct navbar_app *app = data;
 	(void)t; (void)serial; (void)time; (void)id;
+	app->peek_tracking = false;
 	if (!app->touch_active)
 		return;
 	int btn = app->active_btn;
@@ -539,7 +553,16 @@ static void touch_motion(void *data, struct wl_touch *t, uint32_t time,
 			 int32_t id, wl_fixed_t x, wl_fixed_t y)
 {
 	struct navbar_app *app = data;
-	(void)t; (void)time; (void)y;
+	(void)t; (void)time;
+	if (app->bar_hidden && app->peek_tracking && id == app->touch_id) {
+		if (app->peek_start_y - wl_fixed_to_double(y) >= 8.0) {
+			app->peek_tracking = false;
+			app->last_peek_tap_ms = 0;
+			set_bottom_hidden(app, false);
+			app->autohide_at_ms = now_ms() + 3500;
+		}
+		return;
+	}
 	if (!app->touch_active || id != app->touch_id)
 		return;
 	int btn = hit_button(app, wl_fixed_to_double(x));
