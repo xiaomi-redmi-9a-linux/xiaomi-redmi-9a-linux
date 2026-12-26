@@ -1,0 +1,6 @@
+#!/bin/sh
+export MOZ_ENABLE_WAYLAND=1
+export MOZ_USE_XINPUT2=1
+export HYBRIS_EGLPLATFORM=wayland
+export EGL_PLATFORM=wayland
+exec /usr/bin/firefox "$@"

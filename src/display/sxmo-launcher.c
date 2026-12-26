@@ -29,7 +29,7 @@ enum {
 	ICON_GALLERY,
 	ICON_MUSIC,
 	ICON_VIDEO,
-	ICON_RADIO,
+	ICON_BROWSER,
 	ICON_PPSSPP,
 	ICON_RETROARCH,
 	ICON_TERMINAL,
@@ -55,13 +55,13 @@ static const char *bemenu_opts_str =
 	"--tf #eeeeee --wrap";
 
 static const struct app_tile tiles[] = {
+	{ "Browser",   "/usr/local/bin/firefox",           ICON_BROWSER,   0.92, 0.36, 0.16 },
 	{ "Camera",    "/usr/local/bin/camera-app",        ICON_CAMERA,    0.18, 0.52, 0.90 },
 	{ "Gallery",   "/usr/local/bin/gallery-app",       ICON_GALLERY,   0.14, 0.62, 0.78 },
 	{ "Music",     "amberol",                          ICON_MUSIC,     0.86, 0.28, 0.42 },
-	{ "Video",     "/usr/local/bin/play-hwvideo",      ICON_VIDEO,     0.92, 0.44, 0.16 },
+	{ "Video",     "/usr/local/bin/play-hwvideo",      ICON_VIDEO,     0.90, 0.52, 0.14 },
 	{ "PPSSPP",    "/usr/local/bin/ppsspp",            ICON_PPSSPP,    0.20, 0.45, 0.85 },
 	{ "RetroArch", "/usr/local/bin/retroarch",         ICON_RETROARCH, 0.45, 0.34, 0.82 },
-	{ "FM Radio",  "/usr/local/bin/fm_radio_gui",      ICON_RADIO,     0.16, 0.66, 0.54 },
 	{ "Terminal",  "foot",                             ICON_TERMINAL,  0.22, 0.26, 0.32 },
 	{ "System",    "__SYS__",                          ICON_SETTINGS,  0.34, 0.42, 0.52 },
 	{ "Bluetooth", "sxmo_bluetoothmenu.sh",            ICON_BLUETOOTH, 0.14, 0.46, 0.86 },
@@ -222,18 +222,17 @@ static void draw_tile_icon(cairo_t *cr, int kind, double cx, double cy, double s
 		cairo_close_path(cr);
 		cairo_fill(cr);
 		break;
-	case ICON_RADIO:
-		rounded_rect(cr, cx - s * 0.38, cy - s * 0.16, s * 0.76, s * 0.48, 6.0);
+	case ICON_BROWSER:
+		cairo_arc(cr, cx, cy, s * 0.36, 0, 2.0 * M_PI);
 		cairo_stroke(cr);
-		cairo_move_to(cr, cx - s * 0.20, cy - s * 0.16);
-		cairo_line_to(cr, cx + s * 0.24, cy - s * 0.38);
+		cairo_move_to(cr, cx - s * 0.36, cy);
+		cairo_line_to(cr, cx + s * 0.36, cy);
 		cairo_stroke(cr);
-		cairo_arc(cr, cx - s * 0.14, cy + s * 0.08, s * 0.10, 0, 2.0 * M_PI);
-		cairo_fill(cr);
-		cairo_move_to(cr, cx + s * 0.08, cy + s * 0.02);
-		cairo_line_to(cr, cx + s * 0.24, cy + s * 0.02);
-		cairo_move_to(cr, cx + s * 0.08, cy + s * 0.14);
-		cairo_line_to(cr, cx + s * 0.24, cy + s * 0.14);
+		cairo_save(cr);
+		cairo_translate(cr, cx, cy);
+		cairo_scale(cr, 0.52, 1.0);
+		cairo_arc(cr, 0, 0, s * 0.36, 0, 2.0 * M_PI);
+		cairo_restore(cr);
 		cairo_stroke(cr);
 		break;
 	case ICON_PPSSPP:
