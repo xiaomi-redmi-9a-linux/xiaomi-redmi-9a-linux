@@ -57,7 +57,8 @@ Sway runs on `/dev/dri/card0` (`vkms`, configured for `720x1600 @ 60Hz`) with a 
 * **Hardware Video Playback (`hwvideo-player-wl` + `play-hwvideo`):**
   * Native C Wayland GTK3 + GStreamer player ([hwvideo-player-wl.c](../src/gpu/hwvideo-player-wl.c) → `/usr/local/bin/hwvideo-player-wl`) using `waylandsink` (`GstVideoOverlay` + `gst_wl_display_handle_context_new`) and `droidvdec` for **H.264, H.265/HEVC, VP8, and VP9** across MP4/MOV (`qtdemux`) and WebM/MKV (`matroskademux`), with clean `SIGTERM`/`SIGINT` teardown.
   * `play-hwvideo` honors `HWVIDEO_FORCE_GPU=0` (`Open in mpv`) and tries `mpv --vo=gpu --gpu-api=vulkan` first under Wayland before falling back to `--vo=wlshm`.
-* **RetroArch (`1.22.2` GLES3 + Wayland):**
-  * Built with `--enable-opengles --enable-opengles3 --enable-wayland --enable-egl --enable-pulse --disable-opengl1 --disable-x11 --disable-alsa` (`/usr/local/libexec/retroarch-bin` wrapped by `/usr/local/bin/retroarch` forcing `HYBRIS_EGLPLATFORM=wayland EGL_PLATFORM=wayland`).
+* **RetroArch (`1.22.2` Vulkan + GLES3 + Wayland):**
+  * Built with `--enable-vulkan --enable-opengles --enable-opengles3 --enable-wayland --enable-egl --enable-pulse --disable-opengl1 --disable-x11 --disable-alsa` (`/usr/local/libexec/retroarch-bin` wrapped by `/usr/local/bin/retroarch` forcing `HYBRIS_EGLPLATFORM=wayland EGL_PLATFORM=wayland`).
+  * Supports both **Vulkan** (`video_driver = "vulkan"`, `PowerVR Rogue GE8320`, 3 zero-copy `zwp_linux_dmabuf_v1` swapchain images) and **GLES3** (`glcore` + Slang shaders).
   * Fixed `libhybris` `eglTerminate()` (`b0e24fe`) to clear `_displayMappings[]` and release `WaylandDisplay`, fixing context re-init crashes when switching from the RetroArch menu into HW-rendered cores.
   * Built `mednafen_psx_hw_libretro.so` with `HAVE_OPENGLES3` / `HAVE_HW` / `HAVE_LIGHTREC`; `PCSX ReARMed` runs at smooth 60 FPS with `video_threaded = "false"`, `video_vsync = "false"`, `video_swap_interval = "0"`, `audio_sync = "true"`. Added a RetroArch context menu in `sxmo_hook_contextmenu.sh`.
