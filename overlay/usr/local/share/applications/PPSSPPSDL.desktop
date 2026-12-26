@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=PPSSPP (Vulkan)
+Exec=/usr/local/bin/ppsspp
+Icon=ppsspp
+Type=Application
+Comment=PPSSPP PSP emulator (Wayland + Vulkan)
+Categories=Game;Emulator;

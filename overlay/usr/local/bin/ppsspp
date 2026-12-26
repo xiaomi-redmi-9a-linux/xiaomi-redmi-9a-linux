@@ -1,0 +1,5 @@
+#!/bin/sh
+export SDL_VIDEODRIVER=wayland
+export HYBRIS_EGLPLATFORM=wayland
+export EGL_PLATFORM=wayland
+exec /usr/local/bin/PPSSPPSDL --graphics=vulkan "$@"

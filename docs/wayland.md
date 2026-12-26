@@ -63,3 +63,5 @@ Sway runs on `/dev/dri/card0` (`vkms`, configured for `720x1600 @ 60Hz`) with a 
   * Supports both **Vulkan** (`video_driver = "vulkan"`, `PowerVR Rogue GE8320`, 3 zero-copy `zwp_linux_dmabuf_v1` swapchain images) and **GLES3** (`glcore` + Slang shaders).
   * Fixed `libhybris` `eglTerminate()` (`b0e24fe`) to clear `_displayMappings[]` and release `WaylandDisplay`, fixing context re-init crashes when switching from the RetroArch menu into HW-rendered cores.
   * Built `mednafen_psx_hw_libretro.so` with `HAVE_OPENGLES3` / `HAVE_HW` / `HAVE_LIGHTREC`; `PCSX ReARMed` runs at smooth 60 FPS with `video_threaded = "false"`, `video_vsync = "false"`, `video_swap_interval = "0"`, `audio_sync = "true"`. Added a RetroArch context menu in `sxmo_hook_contextmenu.sh`.
+* **PPSSPP (`1.19.3` `PPSSPPSDL` Wayland + Vulkan):**
+  * Built `PPSSPPSDL` (`-DUSING_QT_UI=OFF -DUSING_GLES2=ON -DUSING_EGL=ON -DUSING_X11_VULKAN=OFF -DUSE_WAYLAND_WSI=ON`) to `/usr/local/bin/PPSSPPSDL` with wrapper `/usr/local/bin/ppsspp` (`SDL_VIDEODRIVER=wayland`, `--graphics=vulkan`, `PowerVR Rogue GE8320`) and `/usr/local/share/applications/PPSSPPSDL.desktop`.
