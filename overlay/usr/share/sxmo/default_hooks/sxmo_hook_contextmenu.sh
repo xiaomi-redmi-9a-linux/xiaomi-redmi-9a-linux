@@ -153,6 +153,17 @@ case "$WMCLASS" in
 		"
 		WINNAME=RetroArch
 		;;
+	*PPSSPP*|*ppsspp*)
+		CHOICES="
+			$icon_mnu Pause Menu     ^ 0 ^ sxmo_type -k Escape
+			$icon_dwn Quick Save     ^ 0 ^ sxmo_type -k F2
+			$icon_upl Quick Load     ^ 0 ^ sxmo_type -k F4
+			$icon_ffw Fast Forward   ^ 0 ^ sxmo_type -k Tab
+			$icon_max Fullscreen     ^ 0 ^ sxmo_type -k F11
+			$icon_cls Quit PPSSPP    ^ 0 ^ swaymsg kill
+		"
+		WINNAME=PPSSPP
+		;;
 	*mpv*)
 		# MPV
 		CHOICES="
