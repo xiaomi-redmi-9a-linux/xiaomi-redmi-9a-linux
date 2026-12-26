@@ -139,6 +139,20 @@ case "$WMCLASS" in
 		"
 		WINNAME=Power
 		;;
+	*retroarch*|*RetroArch*)
+		CHOICES="
+			$icon_mnu RetroArch Menu ^ 0 ^ sxmo_type -k F1
+			$icon_pau Pause / Resume ^ 0 ^ sxmo_type p
+			$icon_dwn Quick Save     ^ 0 ^ sxmo_type -k F2
+			$icon_upl Quick Load     ^ 0 ^ sxmo_type -k F4
+			$icon_ffw Fast Forward   ^ 0 ^ sxmo_type -k Space
+			$icon_cam Screenshot     ^ 0 ^ sxmo_type -k F8
+			$icon_max Fullscreen     ^ 0 ^ sxmo_type f
+			$icon_rel Reset Core     ^ 0 ^ sxmo_type h
+			$icon_cls Quit RetroArch ^ 0 ^ swaymsg kill
+		"
+		WINNAME=RetroArch
+		;;
 	*mpv*)
 		# MPV
 		CHOICES="
