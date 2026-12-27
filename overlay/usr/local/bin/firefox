@@ -1,6 +1,9 @@
 #!/bin/sh
 export MOZ_ENABLE_WAYLAND=1
 export MOZ_USE_XINPUT2=1
+export MOZ_DISABLE_AUTO_SAFE_MODE=1
 export HYBRIS_EGLPLATFORM=wayland
 export EGL_PLATFORM=wayland
+export HYBRIS_LIBGLESV1=/usr/lib/libGLESv2.so.2
+export LD_PRELOAD="/usr/local/lib/libff_egl_preload.so${LD_PRELOAD:+:$LD_PRELOAD}"
 exec /usr/bin/firefox "$@"

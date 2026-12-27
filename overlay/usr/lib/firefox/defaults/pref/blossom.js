@@ -1,8 +1,9 @@
 pref("fission.autostart", false);
 pref("dom.ipc.processCount", 1);
-pref("gfx.webrender.software", true);
-pref("gfx.webrender.all", false);
-pref("layers.acceleration.force-enabled", false);
+pref("gfx.webrender.software", false);
+pref("gfx.webrender.all", true);
+pref("layers.acceleration.force-enabled", true);
+pref("gfx.egl.prefer-gles.enabled", true);
 pref("browser.tabs.animate", false);
 pref("toolkit.cosmeticAnimations.enabled", false);
 pref("layout.css.prefers-reduced-motion.content-override", 1);
