@@ -86,7 +86,11 @@ typedef struct DmState {
     int eos;
     int draining;
     int err;
+    int stop_pump;
+    int pump_started;
+    pthread_t pump_thread;
     pthread_mutex_t q_lock;
+    pthread_cond_t q_cond;
     DmFrame *head;
     DmFrame *tail;
 } DmState;
@@ -115,12 +119,18 @@ static void del_state(DmState *s) {
 
 static void on_eos(void *u) {
     DmState *s = (DmState*)u;
+    pthread_mutex_lock(&s->q_lock);
     s->eos = 1;
+    pthread_cond_broadcast(&s->q_cond);
+    pthread_mutex_unlock(&s->q_lock);
 }
 
 static void on_err(void *u, int e) {
     DmState *s = (DmState*)u;
+    pthread_mutex_lock(&s->q_lock);
     s->err = e ? e : -1;
+    pthread_cond_broadcast(&s->q_cond);
+    pthread_mutex_unlock(&s->q_lock);
 }
 
 static int on_size(void *u, int32_t w, int32_t h) {
@@ -155,7 +165,31 @@ static void on_data(void *u, DroidMediaCodecData *d) {
     if (s->tail) s->tail->next = f;
     else s->head = f;
     s->tail = f;
+    pthread_cond_signal(&s->q_cond);
     pthread_mutex_unlock(&s->q_lock);
+}
+
+static void* pump_worker(void *arg) {
+    DmState *s = (DmState*)arg;
+    while (!s->stop_pump) {
+        DroidMediaCodecLoopReturn lr = p_dm_loop(s->codec);
+        if (lr == DROID_MEDIA_CODEC_LOOP_EOS) {
+            pthread_mutex_lock(&s->q_lock);
+            s->eos = 1;
+            pthread_cond_broadcast(&s->q_cond);
+            pthread_mutex_unlock(&s->q_lock);
+            usleep(10000);
+        } else if (lr == DROID_MEDIA_CODEC_LOOP_ERROR) {
+            if (!s->stop_pump) {
+                pthread_mutex_lock(&s->q_lock);
+                s->err = -1;
+                pthread_cond_broadcast(&s->q_cond);
+                pthread_mutex_unlock(&s->q_lock);
+            }
+            break;
+        }
+    }
+    return NULL;
 }
 
 static const char* codec_mime(enum AVCodecID id) {
@@ -226,6 +260,7 @@ int avcodec_open2(AVCodecContext *avctx, const AVCodec *codec, AVDictionary **op
                 s->stride = avctx->width;
                 s->slice_height = avctx->height;
                 pthread_mutex_init(&s->q_lock, NULL);
+                pthread_cond_init(&s->q_cond, NULL);
 
                 DroidMediaCodecCallbacks cb = { on_eos, on_err, on_size };
                 DroidMediaCodecDataCallbacks dcb = { on_data };
@@ -233,6 +268,7 @@ int avcodec_open2(AVCodecContext *avctx, const AVCodec *codec, AVDictionary **op
                 p_dm_set_dcb(c, &dcb, s);
 
                 if (p_dm_start(c)) {
+                    s->pump_started = (pthread_create(&s->pump_thread, NULL, pump_worker, s) == 0);
                     add_state(s);
                     avctx->pix_fmt = AV_PIX_FMT_YUV420P;
                     avctx->codec = codec ? codec : avcodec_find_decoder(avctx->codec_id);
@@ -240,6 +276,8 @@ int avcodec_open2(AVCodecContext *avctx, const AVCodec *codec, AVDictionary **op
                     pthread_mutex_unlock(&g_lock);
                     return 0;
                 }
+                pthread_cond_destroy(&s->q_cond);
+                pthread_mutex_destroy(&s->q_lock);
                 p_dm_destroy(c);
                 free(s);
             }
@@ -302,7 +340,6 @@ int avcodec_send_packet(AVCodecContext *avctx, const AVPacket *avpkt) {
         p_dm_queue(s->codec, &in, NULL);
     }
 
-    p_dm_loop(s->codec);
     return 0;
 }
 
@@ -315,60 +352,63 @@ int avcodec_receive_frame(AVCodecContext *avctx, AVFrame *frame) {
     pthread_mutex_unlock(&g_lock);
     if (!s) return real_fn(avctx, frame);
 
-    for (int tries = 0; tries < (s->draining ? 200 : 2); tries++) {
-        pthread_mutex_lock(&s->q_lock);
-        DmFrame *f = s->head;
-        if (f) {
-            s->head = f->next;
-            if (!s->head) s->tail = NULL;
+    pthread_mutex_lock(&s->q_lock);
+    if (!s->head && s->draining && !s->eos && !s->err) {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_sec += 1;
+        while (!s->head && !s->eos && !s->err) {
+            if (pthread_cond_timedwait(&s->q_cond, &s->q_lock, &ts) == ETIMEDOUT)
+                break;
         }
-        pthread_mutex_unlock(&s->q_lock);
+    }
+    DmFrame *f = s->head;
+    if (f) {
+        s->head = f->next;
+        if (!s->head) s->tail = NULL;
+    }
+    int eos = s->eos;
+    int draining = s->draining;
+    int err = s->err;
+    pthread_mutex_unlock(&s->q_lock);
 
-        if (f) {
-            av_frame_unref(frame);
-            frame->format = AV_PIX_FMT_YUV420P;
-            frame->width = f->width;
-            frame->height = f->height;
-            frame->pts = f->ts;
-            avctx->width = f->width;
-            avctx->height = f->height;
-            avctx->pix_fmt = AV_PIX_FMT_YUV420P;
+    if (f) {
+        av_frame_unref(frame);
+        frame->format = AV_PIX_FMT_YUV420P;
+        frame->width = f->width;
+        frame->height = f->height;
+        frame->pts = f->ts;
+        avctx->width = f->width;
+        avctx->height = f->height;
+        avctx->pix_fmt = AV_PIX_FMT_YUV420P;
 
-            if (av_frame_get_buffer(frame, 32) < 0) {
-                free(f->data);
-                free(f);
-                return AVERROR(ENOMEM);
-            }
-
-            int w = f->width, h = f->height;
-            int st = f->stride, sh = f->slice_height;
-            const uint8_t *src_y = f->data;
-            const uint8_t *src_u = src_y + (size_t)st * sh;
-            const uint8_t *src_v = src_u + (size_t)(st / 2) * (sh / 2);
-
-            if ((size_t)st * sh + (size_t)(st / 2) * (sh / 2) * 2 <= f->size) {
-                for (int y = 0; y < h; y++)
-                    memcpy(frame->data[0] + y * frame->linesize[0], src_y + y * st, w);
-                for (int y = 0; y < h / 2; y++) {
-                    memcpy(frame->data[1] + y * frame->linesize[1], src_u + y * (st / 2), w / 2);
-                    memcpy(frame->data[2] + y * frame->linesize[2], src_v + y * (st / 2), w / 2);
-                }
-            }
+        if (av_frame_get_buffer(frame, 32) < 0) {
             free(f->data);
             free(f);
-            return 0;
+            return AVERROR(ENOMEM);
         }
 
-        if (s->eos) return AVERROR_EOF;
-        if (s->err) return AVERROR_EXTERNAL;
-        DroidMediaCodecLoopReturn lr = p_dm_loop(s->codec);
-        if (lr == DROID_MEDIA_CODEC_LOOP_EOS) { s->eos = 1; }
-        else if (lr == DROID_MEDIA_CODEC_LOOP_ERROR) { s->err = -1; return AVERROR_EXTERNAL; }
-        if (!s->draining) break;
-        usleep(5000);
+        int w = f->width, h = f->height;
+        int st = f->stride, sh = f->slice_height;
+        const uint8_t *src_y = f->data;
+        const uint8_t *src_u = src_y + (size_t)st * sh;
+        const uint8_t *src_v = src_u + (size_t)(st / 2) * (sh / 2);
+
+        if ((size_t)st * sh + (size_t)(st / 2) * (sh / 2) * 2 <= f->size) {
+            for (int y = 0; y < h; y++)
+                memcpy(frame->data[0] + y * frame->linesize[0], src_y + y * st, w);
+            for (int y = 0; y < h / 2; y++) {
+                memcpy(frame->data[1] + y * frame->linesize[1], src_u + y * (st / 2), w / 2);
+                memcpy(frame->data[2] + y * frame->linesize[2], src_v + y * (st / 2), w / 2);
+            }
+        }
+        free(f->data);
+        free(f);
+        return 0;
     }
 
-    return (s->eos || s->draining) ? AVERROR_EOF : AVERROR(EAGAIN);
+    if (err) return AVERROR_EXTERNAL;
+    return (eos || draining) ? AVERROR_EOF : AVERROR(EAGAIN);
 }
 
 void avcodec_flush_buffers(AVCodecContext *avctx) {
@@ -402,7 +442,9 @@ void avcodec_free_context(AVCodecContext **avctx) {
         if (s) del_state(s);
         pthread_mutex_unlock(&g_lock);
         if (s) {
+            s->stop_pump = 1;
             p_dm_stop(s->codec);
+            if (s->pump_started) pthread_join(s->pump_thread, NULL);
             p_dm_destroy(s->codec);
             if (s->bsf) av_bsf_free(&s->bsf);
             while (s->head) {
@@ -411,6 +453,7 @@ void avcodec_free_context(AVCodecContext **avctx) {
                 free(f->data);
                 free(f);
             }
+            pthread_cond_destroy(&s->q_cond);
             pthread_mutex_destroy(&s->q_lock);
             free(s);
         }
