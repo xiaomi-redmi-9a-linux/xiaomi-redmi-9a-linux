@@ -47,7 +47,11 @@ FWD(int, eglCopyBuffers, (void* d, void* s, void* p), (d, s, p))
 FWD(int, eglQueryContext, (void* d, void* c, int a, int* v), (d, c, a, v))
 FWD(int, eglBindTexImage, (void* d, void* s, int b), (d, s, b))
 FWD(int, eglReleaseTexImage, (void* d, void* s, int b), (d, s, b))
-FWD(int, eglSwapInterval, (void* d, int i), (d, i))
+int eglSwapInterval(void* d, int i) {
+    static int (*fn)(void*, int) = NULL;
+    if (!fn) fn = dlsym(real_egl, "eglSwapInterval");
+    return fn(d, 0);
+}
 FWD(int, eglQuerySurface, (void* d, void* s, int a, int* v), (d, s, a, v))
 FWD(int, eglBindAPI, (unsigned int api), (api))
 FWD(void*, eglCreateContext, (void* d, void* c, void* s, const int* a), (d, c, s, a))
