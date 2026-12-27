@@ -3,9 +3,10 @@
 #include <string.h>
 
 /*
- * Firefox EGL preload shim for PowerVR GE8320 (libhybris):
+ * Firefox preload shim for PowerVR GE8320 + MediaCodec (libhybris):
  * - Blocks dlopen("libGL.so*") so Firefox falls back to libGLESv2.so.2.
  * - Redirects dlopen("libEGL.so*") to /usr/local/lib/libff_egl_wrap.so.
+ * - Redirects dlopen("libavcodec.so.62") to /usr/local/lib/libff_avcodec_wrap.so.
  */
 void* dlopen(const char *filename, int flags) {
     static void* (*real)(const char*, int) = NULL;
@@ -15,6 +16,9 @@ void* dlopen(const char *filename, int flags) {
     }
     if (filename && (strcmp(filename, "libEGL.so") == 0 || strcmp(filename, "libEGL.so.1") == 0)) {
         return real("/usr/local/lib/libff_egl_wrap.so", flags);
+    }
+    if (filename && strcmp(filename, "libavcodec.so.62") == 0) {
+        return real("/usr/local/lib/libff_avcodec_wrap.so", flags);
     }
     return real(filename, flags);
 }

@@ -1,7 +1,9 @@
 #!/bin/sh
+doas -n /usr/local/sbin/hwvideo-omx start >/dev/null 2>&1 || true
 export MOZ_ENABLE_WAYLAND=1
 export MOZ_USE_XINPUT2=1
 export MOZ_DISABLE_AUTO_SAFE_MODE=1
+export MOZ_DISABLE_RDD_SANDBOX=1
 export HYBRIS_EGLPLATFORM=wayland
 export EGL_PLATFORM=wayland
 export HYBRIS_LIBGLESV1=/usr/lib/libGLESv2.so.2
