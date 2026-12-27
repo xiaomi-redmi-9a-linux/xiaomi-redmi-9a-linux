@@ -13,6 +13,7 @@ Boots directly from an external MicroSD card via native Android fastboot. **Inte
 | **SoC / CPU** | ✅ Working | MediaTek Helio G25 (8x Cortex-A53 up to 2.0 GHz) |
 | **Display** | ✅ Working | HD+ 720x1600 @ 60Hz, Sway (`1.12-rc3` / `wlroots 0.20.2`) on `vkms` zero-copy `DISP_OVL` + PowerVR `gles2` compositing (`WLR_RENDERER=gles2`) |
 | **GPU / 3D Graphics** | ✅ Working | PowerVR Rogue GE8320 (DDK 1.13 via `libhybris`), EGL/GLES 3.2 (`zwp_linux_dmabuf_v1`), Vulkan ICD (`libhybris-pvr-icd.so`), 650 MHz DVFS |
+| **Web Browser (Firefox)** | ✅ Working | Firefox `160.0` Wayland + PowerVR GE8320 Hardware WebRender (`libff_egl_preload.so` / `libff_egl_wrap.so`), tuned `blossom.js` |
 | **Hardware Video Decode** | ✅ Working | `droidvdec` + vendor HIDL OMX (`H.264`, `H.265/HEVC`, `VP8`, `VP9`), native C Wayland player (`hwvideo-player-wl` via `waylandsink`), `mpv --vo=wlshm` fallback |
 | **Touchscreen** | ✅ Working | Novatek NT36572 / DJN multi-touch capacitive panel |
 | **Backlight Control** | ✅ Working | PWM brightness (`/sys/class/leds/lcd-backlight/brightness`) |
