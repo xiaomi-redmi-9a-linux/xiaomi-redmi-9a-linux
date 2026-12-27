@@ -196,8 +196,6 @@ static const char* codec_mime(enum AVCodecID id) {
     switch (id) {
         case AV_CODEC_ID_H264: return "video/avc";
         case AV_CODEC_ID_HEVC: return "video/hevc";
-        case AV_CODEC_ID_VP8:  return "video/x-vnd.on2.vp8";
-        case AV_CODEC_ID_VP9:  return "video/x-vnd.on2.vp9";
         default: return NULL;
     }
 }

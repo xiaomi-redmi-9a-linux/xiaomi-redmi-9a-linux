@@ -5,6 +5,7 @@ pref("gfx.webrender.all", true);
 pref("layers.acceleration.force-enabled", true);
 pref("gfx.egl.prefer-gles.enabled", true);
 pref("media.av1.enabled", false);
+pref("media.webm.enabled", false);
 pref("browser.tabs.animate", false);
 pref("toolkit.cosmeticAnimations.enabled", false);
 pref("layout.css.prefers-reduced-motion.content-override", 1);
