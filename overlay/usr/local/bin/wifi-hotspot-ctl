@@ -1,0 +1,28 @@
+#!/bin/sh
+# Update /etc/hostapd/hostapd-ap0.conf safely
+set -e
+CONF="/etc/hostapd/hostapd-ap0.conf"
+SSID="$1"
+PSK="$2"
+CHAN="${3:-11}"
+
+if [ -z "$SSID" ] || [ ${#PSK} -lt 8 ]; then
+	echo "Usage: $0 <SSID> <PSK (min 8 chars)> [CHANNEL]" >&2
+	exit 1
+fi
+
+mkdir -p /etc/hostapd
+cat > "$CONF" <<EOF
+interface=ap0
+driver=nl80211
+ssid=${SSID}
+hw_mode=g
+channel=${CHAN}
+ieee80211n=1
+wpa=2
+wpa_passphrase=${PSK}
+wpa_key_mgmt=WPA-PSK
+rsn_pairwise=CCMP
+ctrl_interface=/run/hostapd
+EOF
+chmod 644 "$CONF"

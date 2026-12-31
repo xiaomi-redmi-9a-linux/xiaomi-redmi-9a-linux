@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Wi-Fi Hotspot
+Comment=Configure and toggle SoftAP Wi-Fi Hotspot
+Exec=/usr/local/bin/hotspot-manager
+Icon=network-wireless-hotspot
+Terminal=false
+Type=Application
+Categories=Settings;Network;
