@@ -10,35 +10,40 @@ This directory contains the production rootfs builder, MicroSD installer, and st
 ## 1. Building `linux-rootfs.ext4` (`build-alpine-rootfs.sh`)
 
 ### Basic Usage
-Run from `xiaomi-redmi-9a-linux/` (or anywhere):
+Run from `xiaomi-redmi-9a-linux/`:
 
 ```bash
+make rootfs
+# or directly:
 ./scripts/build-alpine-rootfs.sh [optional-output-image-path]
 ```
 
+- **Declarative configs:**
+  - [`scripts/packages.conf`](packages.conf) — Alpine `aarch64` packages to install via auto-fetched static `apk`.
+  - [`scripts/services.conf`](services.conf) — OpenRC services enabled in `sysinit`, `boot`, and `default` runlevels.
+- **Self-contained:** Automatically downloads Alpine minirootfs and static `apk-tools` into `CACHE_DIR` (`/tmp/alpine_blossom_cache`) with no dependency on `../alpine-rootfs/`.
 - **Default output:** `xiaomi-redmi-9a-linux/out/linux-rootfs.ext4` (`14G` sparse ext4 image, label `alpine-rootfs`).
-- **Host requirements:** `bash`, `wget`, `tar`, `fakeroot`, `mkfs.ext4` (`e2fsprogs`), `fallocate`.
+- **Host requirements:** `bash`, `wget`, `tar`, `fakeroot`, `mkfs.ext4` (`e2fsprogs`), `fallocate`, `make`.
 
 ### Common Environment Overrides
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `OUT_IMAGE` | `out/linux-rootfs.ext4` | Output `.ext4` file path (overridden by positional `$1`). |
-| `IMAGE_SIZE` | `14G` | Virtual size of the ext4 loopback image (e.g. `IMAGE_SIZE=5G`). |
+| `IMAGE_SIZE` | `14G` | Virtual size of the ext4 loopback image (e.g. `IMAGE_SIZE=8G` or `make rootfs-8g`). |
 | `ALPINE_VERSION` | `3.24.0` | Alpine `aarch64` minirootfs version to download. |
-| `CACHE_DIR` | `/tmp/alpine_blossom_cache` | Cache directory for the downloaded Alpine minirootfs tarball. |
-| `FRESH_BOOTSTRAP` | `0` | Set `FRESH_BOOTSTRAP=1` to ignore `../alpine-rootfs/test_root` and bootstrap cleanly from Alpine minirootfs. |
-| `BASE_ROOT` | unset | Path to an existing rootfs directory to clone instead of downloading minirootfs. |
+| `CACHE_DIR` | `/tmp/alpine_blossom_cache` | Cache directory for the downloaded Alpine minirootfs tarball and `apk.static`. |
+| `BASE_ROOT` | unset | Optional path to an existing rootfs directory to clone instead of downloading minirootfs. |
 | `FW_DIR` | `../kernel_xiaomi_blossom_linux/firmware` | Kernel firmware directory copied into `/lib/firmware` (with `/vendor/firmware` and `/system/etc/firmware` symlinks). |
 | `STAGE_GPU_ASSETS` | `1` | Set `0` to skip `stage-gpu-assets.sh` (PowerVR DDK + `libhybris` + gralloc). |
-| `STAGE_GLX_MODULES` | `1` | Set `0` to skip `stage-glx-hybris.sh` (Xorg `glamor-hybris` / `drihybris` modules). |
-| `BUILD_NATIVE_OMX` | `1` | Set `0` to skip `build-native-omx.sh` (`droidmedia` OMX backend). |
+| `STAGE_GLX_MODULES` | `0` | Set `1` to enable legacy Xorg `glamor-hybris` / `drihybris` staging. |
+| `BUILD_NATIVE_OMX` | `0` | Set `1` to rebuild `droidmedia` OMX backend (requires `GPU_SYSROOT`). |
 | `BUILD_GPU_BENCHMARK` | `0` | Set `1` to compile `src/gpu/gpu_fps_benchmark.c` into `overlay/usr/local/bin/`. |
 
 ### Example: Clean 8 GiB Build
 
 ```bash
-FRESH_BOOTSTRAP=1 IMAGE_SIZE=8G ./scripts/build-alpine-rootfs.sh out/linux-rootfs.ext4
+make rootfs-8g
 ```
 
 ---

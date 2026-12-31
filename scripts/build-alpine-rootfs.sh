@@ -9,21 +9,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 WORKSPACE_DIR="$(cd "$REPO_DIR/.." && pwd)"
 
-# Use the in-workspace build tools by default so a fresh image can be rebuilt
-# without relying on host-installed apk or an aarch64 cross gcc.
-if [ -z "${APK:-}" ] && [ -x "$WORKSPACE_DIR/alpine-rootfs/host-tools/bin/apk" ]; then
-    export APK="$WORKSPACE_DIR/alpine-rootfs/host-tools/bin/apk"
-fi
-if [ -z "${GPU_SYSROOT:-}" ] && [ -d "$WORKSPACE_DIR/alpine-rootfs/target-sysroot" ]; then
-    export GPU_SYSROOT="$WORKSPACE_DIR/alpine-rootfs/target-sysroot"
-fi
-if [ -z "${CC:-}" ] && [ -x "$WORKSPACE_DIR/zyc_clang/bin/clang" ] && [ -n "${GPU_SYSROOT:-}" ]; then
-    export CC="$WORKSPACE_DIR/zyc_clang/bin/clang --target=aarch64-alpine-linux-musl --gcc-toolchain=${GPU_SYSROOT}/usr -fuse-ld=lld"
-fi
-if [ -d "$WORKSPACE_DIR/alpine-rootfs/host-libs" ]; then
-    export LD_LIBRARY_PATH="$WORKSPACE_DIR/alpine-rootfs/host-libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-fi
-
 . "$SCRIPT_DIR/gpu-common.sh"
 
 # Configuration & Defaults
@@ -32,20 +17,52 @@ IMAGE="${1:-${OUT_IMAGE:-${OUT_DIR}/linux-rootfs.ext4}}"
 IMAGE_SIZE="${IMAGE_SIZE:-14G}"
 IMAGE_LABEL="${IMAGE_LABEL:-alpine-rootfs}"
 ALPINE_VERSION="${ALPINE_VERSION:-3.24.0}"
-ALPINE_MIRROR="${ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/aarch64}"
+ALPINE_BRANCH="v${ALPINE_VERSION%.*}"
+ALPINE_MIRROR="${ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine/${ALPINE_BRANCH}/releases/aarch64}"
 ALPINE_TAR="alpine-minirootfs-${ALPINE_VERSION}-aarch64.tar.gz"
 DOWNLOAD_URL="${ALPINE_MIRROR}/${ALPINE_TAR}"
 CACHE_DIR="${CACHE_DIR:-/tmp/alpine_blossom_cache}"
+PACKAGES_CONF="${PACKAGES_CONF:-$SCRIPT_DIR/packages.conf}"
+SERVICES_CONF="${SERVICES_CONF:-$SCRIPT_DIR/services.conf}"
 
-# Detect base root: prefer existing pre-configured root if available, otherwise temp dir
-LOCAL_TEST_ROOT="${REPO_DIR}/../alpine-rootfs/test_root"
-if [ -n "${BASE_ROOT:-}" ] && [ -d "$BASE_ROOT" ]; then
-    SRC_ROOT="$BASE_ROOT"
-elif [ -d "$LOCAL_TEST_ROOT" ] && [ "${FRESH_BOOTSTRAP:-0}" != "1" ]; then
-    SRC_ROOT="$LOCAL_TEST_ROOT"
-else
-    SRC_ROOT=""
+# Load declarative package list from scripts/packages.conf unless overridden
+if [ -z "${GPU_ALPINE_PACKAGES:-}" ] && [ -f "$PACKAGES_CONF" ]; then
+    GPU_ALPINE_PACKAGES="$(grep -vE '^\s*(#|$)' "$PACKAGES_CONF" | tr '\n' ' ')"
+    export GPU_ALPINE_PACKAGES
 fi
+
+# Auto-fetch static apk binary for host architecture if apk is not installed
+ensure_host_apk() {
+    if [ -n "${APK:-}" ] && [ -x "$APK" ]; then
+        return 0
+    fi
+    if command -v apk >/dev/null 2>&1; then
+        export APK="$(command -v apk)"
+        return 0
+    fi
+    mkdir -p "$CACHE_DIR"
+    if [ -x "$CACHE_DIR/apk.static" ]; then
+        export APK="$CACHE_DIR/apk.static"
+        return 0
+    fi
+    host_arch="$(uname -m)"
+    echo "       Fetching static apk-tools (${host_arch}) into $CACHE_DIR..."
+    main_repo="https://dl-cdn.alpinelinux.org/alpine/${ALPINE_BRANCH}/main/${host_arch}"
+    apk_pkg="$(wget -qO- "${main_repo}/APKINDEX.tar.gz" | tar -xzO APKINDEX 2>/dev/null | awk '/^P:apk-tools-static$/{f=1} f && /^V:/{v=substr($0,3); print "apk-tools-static-" v ".apk"; exit}')"
+    if [ -n "$apk_pkg" ]; then
+        wget -q "${main_repo}/${apk_pkg}" -O "$CACHE_DIR/${apk_pkg}" && \
+            tar -xzf "$CACHE_DIR/${apk_pkg}" -C "$CACHE_DIR" sbin/apk.static 2>/dev/null || true
+        [ -f "$CACHE_DIR/sbin/apk.static" ] && mv "$CACHE_DIR/sbin/apk.static" "$CACHE_DIR/apk.static" && rmdir "$CACHE_DIR/sbin" 2>/dev/null || true
+        if [ -x "$CACHE_DIR/apk.static" ]; then
+            chmod +x "$CACHE_DIR/apk.static"
+            export APK="$CACHE_DIR/apk.static"
+            return 0
+        fi
+    fi
+    echo "WARNING: Could not auto-fetch apk.static; package provisioning may be skipped." >&2
+}
+
+SRC_ROOT="${BASE_ROOT:-}"
 
 BUILD_DIR="/tmp/blossom_rootfs_build_$$"
 cleanup() {
@@ -125,21 +142,18 @@ for grp in wheel audio video input dialout plugdev disk; do
     fi
 done
 
-# 3. Setup OpenRC Runlevels
+# 3. Setup OpenRC Runlevels (declarative from scripts/services.conf)
 echo "[3/9] Setting up OpenRC service links..."
 mkdir -p "$BUILD_DIR/etc/runlevels/sysinit" "$BUILD_DIR/etc/runlevels/boot" "$BUILD_DIR/etc/runlevels/default"
 
-for s in devfs dmesg udev udev-trigger udev-settle; do
-    [ -f "$BUILD_DIR/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "$BUILD_DIR/etc/runlevels/sysinit/$s"
-done
-
-for s in bootmisc hostname modules sysctl syslog wpa_supplicant wpa_cli networking urandom mtk-wmt-loader; do
-    [ -f "$BUILD_DIR/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "$BUILD_DIR/etc/runlevels/boot/$s"
-done
-
-for s in local dbus mtk-bt-bridge bluetooth mtk-sensor-proxy brightnessctl sshd tinydm hwservicemanager vndservicemanager rd-configstore android-omx usb-tether; do
-    [ -f "$BUILD_DIR/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "$BUILD_DIR/etc/runlevels/default/$s"
-done
+if [ -f "$SERVICES_CONF" ]; then
+    while read -r runlevel svc; do
+        case "$runlevel" in
+            ""|\#*) continue ;;
+        esac
+        [ -f "$BUILD_DIR/etc/init.d/$svc" ] && ln -sf "/etc/init.d/$svc" "$BUILD_DIR/etc/runlevels/$runlevel/$svc"
+    done < "$SERVICES_CONF"
+fi
 
 # 4. Hostname, DNS, and FSTAB
 echo "[4/9] Configuring hostname, DNS, and fstab..."
@@ -255,8 +269,9 @@ if [ -n "$HOST_KEY" ]; then
     chmod 0600 "$BUILD_DIR/root/.ssh/authorized_keys" "$BUILD_DIR/home/user/.ssh/authorized_keys"
 fi
 
-# 7. Provision Alpine GPU/X11 packages
-echo "[7/9] Provisioning Alpine GPU/X11 packages..."
+# 7. Provision Alpine packages
+echo "[7/9] Provisioning Alpine packages..."
+ensure_host_apk
 gpu_provision_alpine_packages "$BUILD_DIR"
 
 if [ -x "$BUILD_DIR/sbin/openrc" ] && [ ! -e "$BUILD_DIR/bin/openrc" ]; then
@@ -302,9 +317,9 @@ if [ -d "$FW_DIR" ]; then
     ln -sfT /lib/firmware "$BUILD_DIR/system/etc/firmware" 2>/dev/null || true
 fi
 
-# Stage the validated native HIDL OMX backend if the cross-sysroot is present;
+# Stage the validated native HIDL OMX backend if a cross-sysroot is explicitly provided;
 # otherwise overlay/usr/lib/libdroidmedia.so provides the pre-staged binary.
-if [ "${BUILD_NATIVE_OMX:-1}" = "1" ] && [ -x "$SCRIPT_DIR/build-native-omx.sh" ] && [ -d "$WORKSPACE_DIR/alpine-rootfs/target-sysroot" ]; then
+if [ "${BUILD_NATIVE_OMX:-0}" = "1" ] && [ -x "$SCRIPT_DIR/build-native-omx.sh" ] && [ -n "${GPU_SYSROOT:-}" ] && [ -d "${GPU_SYSROOT:-}" ]; then
     echo "       Staging native OMX droidmedia backend..."
     "$SCRIPT_DIR/build-native-omx.sh"
 fi
@@ -316,10 +331,8 @@ else
     echo "       Skipping GPU asset staging (STAGE_GPU_ASSETS=0)."
 fi
 
-if [ "${STAGE_GLX_MODULES:-1}" = "1" ] && [ -f "$SCRIPT_DIR/stage-glx-hybris.sh" ]; then
+if [ "${STAGE_GLX_MODULES:-0}" = "1" ] && [ -f "$SCRIPT_DIR/stage-glx-hybris.sh" ]; then
     "$SCRIPT_DIR/stage-glx-hybris.sh" "$BUILD_DIR"
-else
-    echo "       Skipping libhybris Xorg module staging (STAGE_GLX_MODULES=0)."
 fi
 
 # 9. Create ext4 loop image
