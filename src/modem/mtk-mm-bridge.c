@@ -17,8 +17,12 @@
 #define MM_SIM_PATH "/org/freedesktop/ModemManager1/SIM/0"
 #define MM_BEARER_PATH "/org/freedesktop/ModemManager1/Bearer/0"
 
-#define AT_DEV "/dev/radio/pttycmd1"
-#define URC_DEV "/dev/radio/pttynoti"
+static const char *g_at_dev = "/dev/radio/pttycmd1";
+static const char *g_urc_dev = "/dev/radio/pttynoti";
+static guint g_sim_slot = 1; /* 1=SIM1 (pttycmd1), 2=SIM2 (ptty2cmd1) */
+
+#define AT_DEV g_at_dev
+#define URC_DEV g_urc_dev
 
 /* MM_MODEM_STATE */
 enum {
@@ -132,8 +136,11 @@ static const char *XML_MODEM =
 "    <method name='DeleteBearer'><arg name='bearer' type='o' direction='in'/></method>"
 "    <method name='Reset'/>"
 "    <method name='SetPowerState'><arg name='state' type='u' direction='in'/></method>"
+"    <method name='SetPrimarySimSlot'><arg name='sim_slot' type='u' direction='in'/></method>"
 "    <signal name='StateChanged'><arg name='old' type='i'/><arg name='new' type='i'/><arg name='reason' type='u'/></signal>"
 "    <property name='Sim' type='o' access='read'/>"
+"    <property name='SimSlots' type='ao' access='read'/>"
+"    <property name='PrimarySimSlot' type='u' access='read'/>"
 "    <property name='Bearers' type='ao' access='read'/>"
 "    <property name='SupportedCapabilities' type='au' access='read'/>"
 "    <property name='CurrentCapabilities' type='u' access='read'/>"
@@ -375,6 +382,13 @@ static GVariant* build_modem_props(void) {
 
     g_variant_builder_add(&b, "{sv}", "Sim",
         g_variant_new_object_path(g_sim_present ? MM_SIM_PATH : "/"));
+
+    GVariantBuilder sslots;
+    g_variant_builder_init(&sslots, G_VARIANT_TYPE("ao"));
+    g_variant_builder_add(&sslots, "o", g_sim_slot == 1 && g_sim_present ? MM_SIM_PATH : "/");
+    g_variant_builder_add(&sslots, "o", g_sim_slot == 2 && g_sim_present ? MM_SIM_PATH : "/");
+    g_variant_builder_add(&b, "{sv}", "SimSlots", g_variant_builder_end(&sslots));
+    g_variant_builder_add(&b, "{sv}", "PrimarySimSlot", g_variant_new_uint32(g_sim_slot));
 
     GVariantBuilder bearers;
     g_variant_builder_init(&bearers, G_VARIANT_TYPE("ao"));
@@ -718,6 +732,8 @@ static void bring_down_data(void) {
     g_modem_state = g_reg_state ? MM_STATE_REGISTERED : MM_STATE_ENABLED;
 }
 
+static void poll_modem_status(void);
+
 /* --- Modem methods & properties --- */
 static void modem_method(GDBusConnection *conn, const char *sender, const char *obj,
     const char *iface, const char *method, GVariant *params, GDBusMethodInvocation *inv, gpointer d) {
@@ -736,6 +752,26 @@ static void modem_method(GDBusConnection *conn, const char *sender, const char *
             g_dbus_method_invocation_return_value(inv, g_variant_new("(@ao)", g_variant_builder_end(&arr)));
         } else if (strcmp(method, "CreateBearer") == 0) {
             g_dbus_method_invocation_return_value(inv, g_variant_new("(o)", MM_BEARER_PATH));
+        } else if (strcmp(method, "SetPrimarySimSlot") == 0) {
+            guint slot = 1;
+            g_variant_get(params, "(u)", &slot);
+            if (slot != 1 && slot != 2) {
+                g_dbus_method_invocation_return_error(inv, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                    "Invalid SIM slot %u (expected 1 or 2)", slot);
+                return;
+            }
+            pthread_mutex_lock(&g_state_lock);
+            g_sim_slot = slot;
+            g_at_dev = (slot == 2) ? "/dev/radio/ptty2cmd1" : "/dev/radio/pttycmd1";
+            g_urc_dev = (slot == 2) ? "/dev/radio/ptty2noti" : "/dev/radio/pttynoti";
+            pthread_mutex_unlock(&g_state_lock);
+            send_at(slot == 2 ? "AT+CSUS=1" : "AT+CSUS=0", resp, sizeof(resp), 2000);
+            send_at("ATE0", resp, sizeof(resp), 2000);
+            send_at("AT+CLIP=1", resp, sizeof(resp), 2000);
+            send_at("AT+CMGF=1", resp, sizeof(resp), 2000);
+            send_at("AT+CNMI=2,1,0,0,0", resp, sizeof(resp), 2000);
+            poll_modem_status();
+            g_dbus_method_invocation_return_value(inv, NULL);
         } else {
             g_dbus_method_invocation_return_value(inv, NULL);
         }
@@ -1084,6 +1120,20 @@ static void on_bus_acquired(GDBusConnection *conn, const char *name, gpointer d)
 }
 
 int main(int argc, char **argv) {
+    const char *env_slot = getenv("MTK_SIM_SLOT");
+    if (env_slot && atoi(env_slot) == 2) {
+        g_sim_slot = 2;
+        g_at_dev = "/dev/radio/ptty2cmd1";
+        g_urc_dev = "/dev/radio/ptty2noti";
+    }
+    for (int i = 1; i + 1 < argc; i++) {
+        if (strcmp(argv[i], "--sim") == 0 && atoi(argv[i + 1]) == 2) {
+            g_sim_slot = 2;
+            g_at_dev = "/dev/radio/ptty2cmd1";
+            g_urc_dev = "/dev/radio/ptty2noti";
+        }
+    }
+
     g_calls = g_ptr_array_new_with_free_func(free_call_obj);
     g_sms = g_ptr_array_new_with_free_func(free_sms_obj);
 

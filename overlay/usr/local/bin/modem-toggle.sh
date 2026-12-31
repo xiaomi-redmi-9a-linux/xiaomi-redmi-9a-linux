@@ -16,7 +16,8 @@ start_modem() {
 		/usr/local/bin/modem-at AT+CFUN=1 >/dev/null 2>&1 || true
 		rc-service modemmanager stop >/dev/null 2>&1 || true
 		if [ -x /usr/local/bin/mtk-mm-bridge ]; then
-			start-stop-daemon -S -b -x /usr/local/bin/mtk-mm-bridge >/dev/null 2>&1 || true
+			SIM_SLOT="$(cat /etc/blossom/modem_sim 2>/dev/null || echo 1)"
+			MTK_SIM_SLOT="$SIM_SLOT" start-stop-daemon -S -b -x /usr/local/bin/mtk-mm-bridge >/dev/null 2>&1 || true
 		fi
 	fi
 	echo "Modem enabled"
@@ -33,6 +34,15 @@ stop_modem() {
 case "${1:-toggle}" in
 	on|start|enable) start_modem ;;
 	off|stop|disable) stop_modem ;;
+	sim1|sim2)
+		SLOT="${1#sim}"
+		mkdir -p /etc/blossom
+		echo "$SLOT" > /etc/blossom/modem_sim
+		if pgrep -x mtk-mm-bridge >/dev/null 2>&1; then
+			mmcli -m any --set-primary-sim-slot="$SLOT" >/dev/null 2>&1 || true
+		fi
+		echo "Modem primary SIM slot set to $SLOT"
+		;;
 	status) is_running ;;
 	toggle)
 		if is_running; then
@@ -42,7 +52,7 @@ case "${1:-toggle}" in
 		fi
 		;;
 	*)
-		echo "Usage: $0 {on|off|toggle|status}" >&2
+		echo "Usage: $0 {on|off|toggle|status|sim1|sim2}" >&2
 		exit 1
 		;;
 esac
