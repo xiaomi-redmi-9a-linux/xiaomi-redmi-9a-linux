@@ -58,45 +58,67 @@ static void ensure_nodes(void) {
 	}
 }
 
+static void set_mixer_int(struct mixer *m, const char *name, int val) {
+	struct mixer_ctl *ctl = mixer_get_ctl_by_name(m, name);
+	if (ctl) mixer_ctl_set_value(ctl, 0, val);
+}
+
+static void set_mixer_enum(struct mixer *m, const char *name, const char *val) {
+	struct mixer_ctl *ctl = mixer_get_ctl_by_name(m, name);
+	if (ctl) mixer_ctl_set_enum_by_string(ctl, val);
+}
+
+static void apply_hw_gain(int vol_pct) {
+	struct mixer *m = mixer_open(1);
+	if (!m) return;
+	int hw_gain = (vol_pct * 524288) / 100;
+	if (hw_gain < 0) hw_gain = 0;
+	if (hw_gain > 524288) hw_gain = 524288;
+	set_mixer_int(m, "Audio FM I2S Volume", hw_gain);
+	mixer_close(m);
+}
+
 static void apply_mixer_settings(void) {
-	char cmd[256];
+	struct mixer *m = mixer_open(1);
+	if (!m) return;
 
 	// Hardware digital gain: 0 to 524288 (0x80000)
 	int hw_gain = (cur_vol * 524288) / 100;
 	if (hw_gain < 0) hw_gain = 0;
 	if (hw_gain > 524288) hw_gain = 524288;
-	snprintf(cmd, sizeof(cmd), "amixer -c 1 cset numid=101 %d >/dev/null 2>&1", hw_gain);
-	system(cmd);
+	set_mixer_int(m, "Audio FM I2S Volume", hw_gain);
 
 	// Antenna detection must always stay on (headphones act as FM antenna)
-	system("amixer -c 1 cset numid=21 1 >/dev/null 2>&1");
+	set_mixer_enum(m, "Headphone Plugged In", "On");
 
 	if (strcmp(cur_route, "speaker") == 0) {
 		// Route to Built-in Speaker:
-		system("amixer -c 1 cset numid=5 0 >/dev/null 2>&1");
-		system("amixer -c 1 cset numid=1 0 >/dev/null 2>&1");
-		system("amixer -c 1 cset numid=2 0 >/dev/null 2>&1");
-		system("amixer -c 1 cset numid=4 0 >/dev/null 2>&1");
-		system("amixer -c 1 cset numid=4 1 >/dev/null 2>&1");  // Activates LO buffer & LOL mux
-		system("amixer -c 1 cset numid=12 1 >/dev/null 2>&1"); // Pulses external speaker amp
-		system("amixer -c 1 set 'Lineout_PGAL_GAIN' -- '4Db' >/dev/null 2>&1");
-		system("amixer -c 1 set 'Lineout_PGAR_GAIN' -- '4Db' >/dev/null 2>&1");
-		system("amixer -c 1 set 'Headset_PGAL_GAIN' -- '-40Db' >/dev/null 2>&1");
-		system("amixer -c 1 set 'Headset_PGAR_GAIN' -- '-40Db' >/dev/null 2>&1");
+		set_mixer_enum(m, "Headset_Speaker_Amp_Switch", "Off");
+		set_mixer_enum(m, "Audio_Amp_R_Switch", "Off");
+		set_mixer_enum(m, "Audio_Amp_L_Switch", "Off");
+		set_mixer_enum(m, "Speaker_Amp_Switch", "Off");
+		set_mixer_enum(m, "Speaker_Amp_Switch", "On");
+		set_mixer_enum(m, "Ext_Speaker_Amp_Switch", "On");
+		set_mixer_enum(m, "Lineout_PGAL_GAIN", "4Db");
+		set_mixer_enum(m, "Lineout_PGAR_GAIN", "4Db");
+		set_mixer_enum(m, "Headset_PGAL_GAIN", "-40Db");
+		set_mixer_enum(m, "Headset_PGAR_GAIN", "-40Db");
 	} else {
 		// Route to Headphones:
-		system("amixer -c 1 cset numid=12 0 >/dev/null 2>&1"); // Disable ext speaker amp
-		system("amixer -c 1 cset numid=4 0 >/dev/null 2>&1");
-		system("amixer -c 1 cset numid=5 0 >/dev/null 2>&1");
-		system("amixer -c 1 cset numid=1 0 >/dev/null 2>&1");
-		system("amixer -c 1 cset numid=2 0 >/dev/null 2>&1");
-		system("amixer -c 1 cset numid=1 1 >/dev/null 2>&1");  // Activates Headphone DAC & amp
-		system("amixer -c 1 cset numid=2 1 >/dev/null 2>&1");
-		system("amixer -c 1 set 'Headset_PGAL_GAIN' -- '4Db' >/dev/null 2>&1");
-		system("amixer -c 1 set 'Headset_PGAR_GAIN' -- '4Db' >/dev/null 2>&1");
-		system("amixer -c 1 set 'Lineout_PGAL_GAIN' -- '-40Db' >/dev/null 2>&1");
-		system("amixer -c 1 set 'Lineout_PGAR_GAIN' -- '-40Db' >/dev/null 2>&1");
+		set_mixer_enum(m, "Ext_Speaker_Amp_Switch", "Off");
+		set_mixer_enum(m, "Speaker_Amp_Switch", "Off");
+		set_mixer_enum(m, "Headset_Speaker_Amp_Switch", "Off");
+		set_mixer_enum(m, "Audio_Amp_R_Switch", "Off");
+		set_mixer_enum(m, "Audio_Amp_L_Switch", "Off");
+		set_mixer_enum(m, "Audio_Amp_R_Switch", "On");
+		set_mixer_enum(m, "Audio_Amp_L_Switch", "On");
+		set_mixer_enum(m, "Headset_PGAL_GAIN", "4Db");
+		set_mixer_enum(m, "Headset_PGAR_GAIN", "4Db");
+		set_mixer_enum(m, "Lineout_PGAL_GAIN", "-40Db");
+		set_mixer_enum(m, "Lineout_PGAR_GAIN", "-40Db");
 	}
+
+	mixer_close(m);
 }
 
 static int start_radio(int freq) {
@@ -177,7 +199,7 @@ static void stop_radio(void) {
 		fm_fd = -1;
 	}
 	// Mute FM digital gain
-	system("amixer -c 1 cset numid=101 0 >/dev/null 2>&1");
+	apply_hw_gain(0);
 	// Restore system audio baseline for all apps
 	system("/etc/local.d/01-audio.start >/dev/null 2>&1");
 	is_playing = false;
@@ -207,11 +229,12 @@ static int get_rssi(void) {
 	return rssi;
 }
 
-// Fast 200 kHz step-and-sample seek
+// Fast 100 kHz step-and-sample seek (muted while stepping)
 static int seek_radio(int dir) {
 	if (!is_playing || fm_fd < 0) return -1;
 
-	int step = (dir > 0) ? 20 : -20; // 200 kHz step
+	apply_hw_gain(0);
+	int step = (dir > 0) ? 10 : -10; // 100 kHz step
 	int f = cur_freq + step;
 	if (f > 10800) f = 8750;
 	if (f < 8750)  f = 10800;
@@ -220,14 +243,15 @@ static int seek_radio(int dir) {
 	parm.band = 1;
 	parm.space = 1;
 
-	for (int i = 0; i < 103; i++) {
+	for (int i = 0; i < 206; i++) {
 		parm.freq = f;
 		if (ioctl(fm_fd, FM_IOCTL_TUNE, &parm) == 0) {
-			usleep(10000); // 10ms
+			usleep(8000); // 8ms
 			int32_t rssi = -120;
 			ioctl(fm_fd, FM_IOCTL_GETRSSI, &rssi);
 			if (rssi >= -88) { // Station found!
 				cur_freq = f;
+				apply_hw_gain(cur_vol);
 				notify_statusbar();
 				return 0;
 			}
@@ -241,10 +265,11 @@ static int seek_radio(int dir) {
 	// Restore original station if none found
 	parm.freq = cur_freq;
 	ioctl(fm_fd, FM_IOCTL_TUNE, &parm);
+	apply_hw_gain(cur_vol);
 	return 0;
 }
 
-// Clean 200 kHz sweep across 87.5 - 108.0 MHz
+// Clean 100 kHz sweep across 87.5 - 108.0 MHz
 static int perform_scan(char *out_buf, size_t max_len) {
 	if (!is_playing || fm_fd < 0) {
 		snprintf(out_buf, max_len, "ERROR Not playing\n");
@@ -253,7 +278,7 @@ static int perform_scan(char *out_buf, size_t max_len) {
 
 	int orig_freq = cur_freq;
 	// Mute audio during scan
-	system("amixer -c 1 cset numid=101 0 >/dev/null 2>&1");
+	apply_hw_gain(0);
 
 	struct fm_tune_parm parm = {0};
 	parm.band = 1;
@@ -262,10 +287,10 @@ static int perform_scan(char *out_buf, size_t max_len) {
 	int count = 0;
 	size_t offset = snprintf(out_buf, max_len, "OK SCAN [");
 
-	for (int f = 8750; f <= 10800; f += 20) {
+	for (int f = 8750; f <= 10800; f += 10) {
 		parm.freq = f;
 		if (ioctl(fm_fd, FM_IOCTL_TUNE, &parm) == 0) {
-			usleep(8000);
+			usleep(6000);
 			int32_t rssi = -120;
 			ioctl(fm_fd, FM_IOCTL_GETRSSI, &rssi);
 			if (rssi >= -88) {
@@ -289,7 +314,7 @@ static int perform_scan(char *out_buf, size_t max_len) {
 	parm.freq = orig_freq;
 	ioctl(fm_fd, FM_IOCTL_TUNE, &parm);
 	cur_freq = orig_freq;
-	apply_mixer_settings();
+	apply_hw_gain(cur_vol);
 
 	return 0;
 }
@@ -360,7 +385,7 @@ static void handle_client(int client_fd) {
 			if (v < 0) v = 0;
 			if (v > 100) v = 100;
 			cur_vol = v;
-			apply_mixer_settings();
+			apply_hw_gain(cur_vol);
 			snprintf(resp, sizeof(resp), "OK VOL %d\n", cur_vol);
 		} else {
 			snprintf(resp, sizeof(resp), "ERROR Invalid volume\n");
@@ -467,6 +492,7 @@ int main(int argc, char **argv) {
 	signal(SIGINT, sig_handler);
 	signal(SIGTERM, sig_handler);
 	signal(SIGPIPE, SIG_IGN);
+	signal(SIGCHLD, SIG_IGN);
 
 	if (argc > 2 && (strcmp(argv[1], "start") == 0 || strcmp(argv[1], "play") == 0)) {
 		float f = atof(argv[2]);
