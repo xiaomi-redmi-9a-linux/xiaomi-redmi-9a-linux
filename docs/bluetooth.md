@@ -129,3 +129,11 @@ bluetoothctl devices
      * If no devices are connected, Bluetooth powers off automatically (saving 66 mA in standby).
      * If headphones/speakers/accessories are active, Bluetooth stays ON to maintain uninterrupted audio.
    * On screen unlock/wake, Bluetooth power is automatically restored if it was auto-slept.
+
+---
+
+## Bluetooth Audio (A2DP / HFP)
+
+* **PipeWire SPA Plugin:** `pipewire-spa-bluez` (`/usr/lib/spa-0.2/bluez5/libspa-bluez5.so` + SBC/AAC/aptX/LDAC/Opus/LC3/mSBC/CVSD codecs).
+* **WirePlumber Configuration:** [`51-bluez-audio.conf`](../overlay/etc/wireplumber/wireplumber.conf.d/51-bluez-audio.conf) enables `bluez5.enable-sbc-xq`, `bluez5.enable-msbc`, `bluez5.enable-hw-volume`, `bluez5.hfphsp-backend = "native"`, and `a2dp_sink`, `a2dp_source`, `hfp_hf`, `hfp_ag` roles.
+* **Verified BlueZ Endpoints:** `bluetoothctl show` confirms `Audio Sink` (`0000110b`), `Audio Source` (`0000110a`), `Handsfree Audio Gateway` (`0000111f`), `Handsfree` (`0000111e`), and `A/V Remote Control` (`0000110c` / `0000110e`) are registered.
