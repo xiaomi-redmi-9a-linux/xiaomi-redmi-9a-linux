@@ -7,6 +7,9 @@ command="/system/bin/hwservicemanager"
 command_background="yes"
 pidfile="/run/hwservicemanager.pid"
 
+export LD_LIBRARY_PATH="/system/lib:/system/lib/vndk-29:/vendor/lib"
+export LD_PRELOAD="/vendor/lib/libhidl_prop_shim.so"
+
 depend() {
 	need dev localmount
 	after udev

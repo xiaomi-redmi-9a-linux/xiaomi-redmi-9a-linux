@@ -335,7 +335,7 @@ echo "[8/9] Applying repository overlay, firmwares, Android HALs, and GPU assets
 STOCK_DUMP="${STOCK_DUMP_DIR:-$WORKSPACE_DIR/Redmi9A-Stock-Android-10}"
 if [ -d "$STOCK_DUMP" ]; then
     echo "       Staging 32-bit Android 10 HALs from $STOCK_DUMP..."
-    mkdir -p "$BUILD_DIR/system/bin" "$BUILD_DIR/system/lib" "$BUILD_DIR/vendor/bin" "$BUILD_DIR/vendor/lib" "$BUILD_DIR/vendor/etc"
+    mkdir -p "$BUILD_DIR/system/bin" "$BUILD_DIR/system/lib" "$BUILD_DIR/system/etc" "$BUILD_DIR/vendor/bin" "$BUILD_DIR/vendor/lib" "$BUILD_DIR/vendor/etc"
     for bin in hwservicemanager servicemanager; do
         [ -f "$STOCK_DUMP/system/system/bin/$bin" ] && cp -a "$STOCK_DUMP/system/system/bin/$bin" "$BUILD_DIR/system/bin/$bin"
     done
@@ -345,6 +345,12 @@ if [ -d "$STOCK_DUMP" ]; then
         cp -a "$STOCK_DUMP/system/system/bin/linker" "$BUILD_DIR/system/bin/linker"
     fi
     [ -d "$STOCK_DUMP/system/system/lib" ] && cp -a "$STOCK_DUMP/system/system/lib/." "$BUILD_DIR/system/lib/"
+    for lib in libc.so libdl.so libm.so; do
+        [ -s "$STOCK_DUMP/system/system/lib/bootstrap/$lib" ] && cp -a "$STOCK_DUMP/system/system/lib/bootstrap/$lib" "$BUILD_DIR/system/lib/$lib"
+    done
+    [ -d "$STOCK_DUMP/system/system/etc/vintf" ] && cp -a "$STOCK_DUMP/system/system/etc/vintf" "$BUILD_DIR/system/etc/"
+    [ -d "$STOCK_DUMP/system/system/etc/selinux" ] && cp -a "$STOCK_DUMP/system/system/etc/selinux" "$BUILD_DIR/system/etc/"
+    [ -f "$STOCK_DUMP/system/system/etc/ld.config.29.txt" ] && cp -a "$STOCK_DUMP/system/system/etc/ld.config.29.txt" "$BUILD_DIR/system/etc/"
     [ -d "$STOCK_DUMP/vendor/bin" ] && cp -a "$STOCK_DUMP/vendor/bin/." "$BUILD_DIR/vendor/bin/"
     [ -d "$STOCK_DUMP/vendor/lib" ] && cp -a "$STOCK_DUMP/vendor/lib/." "$BUILD_DIR/vendor/lib/"
     [ -d "$STOCK_DUMP/vendor/etc" ] && cp -a "$STOCK_DUMP/vendor/etc/." "$BUILD_DIR/vendor/etc/"
@@ -432,6 +438,9 @@ rm -f "$IMAGE"
 fallocate -l "$IMAGE_SIZE" "$IMAGE"
 fakeroot sh -c '
     [ -d "$1/home/user" ] && chown -R 1000:1000 "$1/home/user"
+    for suid_bin in "$1/bin/bbsuid" "$1/usr/bin/doas" "$1/usr/bin/sudo" "$1/usr/local/bin/mtk_fm"; do
+        [ -f "$suid_bin" ] && chmod 4755 "$suid_bin"
+    done
     mkfs.ext4 -O ^orphan_file -F -L "$2" -d "$1" "$3"
 ' -- "$BUILD_DIR" "$IMAGE_LABEL" "$IMAGE"
 chmod 0666 "$IMAGE"

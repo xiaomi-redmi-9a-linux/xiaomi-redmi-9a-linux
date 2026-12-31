@@ -9,6 +9,9 @@ pidfile="/run/android.hardware.media.omx.pid"
 output_log="/var/log/android-omx.log"
 error_log="/var/log/android-omx.err"
 
+export LD_LIBRARY_PATH="/system/lib:/system/lib/vndk-29:/vendor/lib"
+export LD_PRELOAD="/vendor/lib/libhidl_prop_shim.so"
+
 depend() {
 	need hwservicemanager
 	after localmount

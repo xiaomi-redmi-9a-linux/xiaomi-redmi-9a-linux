@@ -7,6 +7,9 @@ command="/vendor/bin/hw/vendor.mediatek.hardware.mtkpower@1.0-service"
 command_background="yes"
 pidfile="/run/mtk-power-hal.pid"
 
+export LD_LIBRARY_PATH="/system/lib:/system/lib/vndk-29:/vendor/lib"
+export LD_PRELOAD="/vendor/lib/libhidl_prop_shim.so"
+
 depend() {
 	need hwservicemanager
 }
