@@ -172,10 +172,10 @@ pub fn do_launcher(
 
     // Spawn background workers
     let r1 = Arc::clone(&running);
-    thread::spawn(move || pwr_on_worker(fd, r1));
+    let h1 = thread::spawn(move || pwr_on_worker(fd, r1));
 
     let r2 = Arc::clone(&running);
-    thread::spawn(move || wifi_enable_worker(r2));
+    let h2 = thread::spawn(move || wifi_enable_worker(r2));
 
     println!("[launcher] Waiting for patch requests on {}...", WMT_DEV);
 
@@ -214,12 +214,26 @@ pub fn do_launcher(
             continue;
         }
 
+        if (pfds[0].revents & (libc::POLLERR | libc::POLLHUP)) != 0 {
+            eprintln!("[launcher] {} hung up or errored", WMT_DEV);
+            break;
+        }
+
         if (pfds[0].revents & libc::POLLIN) != 0 {
             let n = unsafe { libc::read(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
-            if n <= 0 {
-                eprintln!("[launcher] read returned {}", n);
-                thread::sleep(Duration::from_millis(100));
-                continue;
+            if n == 0 {
+                eprintln!("[launcher] {} reached EOF", WMT_DEV);
+                break;
+            }
+            if n < 0 {
+                let err = std::io::Error::last_os_error();
+                if err.raw_os_error() == Some(libc::EINTR)
+                    || err.raw_os_error() == Some(libc::EAGAIN)
+                {
+                    continue;
+                }
+                eprintln!("[launcher] read error on {}: {}", WMT_DEV, err);
+                break;
             }
 
             let cmd = &buf[..n as usize];
@@ -251,6 +265,9 @@ pub fn do_launcher(
         }
     }
 
+    running.store(false, Ordering::SeqCst);
+    let _ = h1.join();
+    let _ = h2.join();
     println!("[launcher] Exiting launcher loop.");
     Ok(())
 }
