@@ -48,7 +48,9 @@ ensure_host_apk() {
     host_arch="$(uname -m)"
     echo "       Fetching static apk-tools (${host_arch}) into $CACHE_DIR..."
     main_repo="https://dl-cdn.alpinelinux.org/alpine/${ALPINE_BRANCH}/main/${host_arch}"
-    apk_pkg="$(wget -qO- "${main_repo}/APKINDEX.tar.gz" | tar -xzO APKINDEX 2>/dev/null | awk '/^P:apk-tools-static$/{f=1} f && /^V:/{v=substr($0,3); print "apk-tools-static-" v ".apk"; exit}')"
+    wget -q "${main_repo}/APKINDEX.tar.gz" -O "$CACHE_DIR/APKINDEX.tar.gz" || true
+    apk_pkg="$(tar -xzO -f "$CACHE_DIR/APKINDEX.tar.gz" APKINDEX 2>/dev/null | awk '/^P:apk-tools-static$/{f=1} f && /^V:/{v=substr($0,3); print "apk-tools-static-" v ".apk"; f=0}' | head -n 1)"
+    rm -f "$CACHE_DIR/APKINDEX.tar.gz"
     if [ -n "$apk_pkg" ]; then
         wget -q "${main_repo}/${apk_pkg}" -O "$CACHE_DIR/${apk_pkg}" && \
             tar -xzf "$CACHE_DIR/${apk_pkg}" -C "$CACHE_DIR" sbin/apk.static 2>/dev/null || true
