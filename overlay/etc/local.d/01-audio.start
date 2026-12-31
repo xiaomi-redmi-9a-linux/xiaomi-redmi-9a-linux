@@ -9,3 +9,10 @@ amixer -c 1 cset numid=12 1
 amixer -c 1 set 'Lineout_PGAL_GAIN' -- '-10Db'
 amixer -c 1 set 'Lineout_PGAR_GAIN' -- '-10Db'
 amixer -c 1 set 'Apply_N12DB_Gain' 'On'
+
+# Enable built-in microphone baseline (ADC1 / IN_ADC1)
+amixer -c 1 sset 'Audio_MicSource1_Setting' 'ADC1'
+amixer -c 1 sset 'Audio_ADC_1_Switch' 'On'
+amixer -c 1 sset 'Audio_ADC_2_Switch' 'On'
+amixer -c 1 sset 'Audio_Preamp1_Switch' 'IN_ADC1'
+amixer -c 1 sset 'Audio_Preamp2_Switch' 'IN_ADC1'
