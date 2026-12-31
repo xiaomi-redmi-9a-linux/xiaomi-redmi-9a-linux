@@ -312,3 +312,10 @@ Live MicroSD system (`192.168.1.81`) and `xiaomi-redmi-9a-linux` `overlay/` + `s
 * **Vulkan 1.2 + Zero-Copy Wayland WSI:** `/usr/lib/libhybris-pvr-icd.so` + `/usr/share/vulkan/icd.d/redmi9a-pvr.json` (`apiVersion = 1.2.131`, `zwp_linux_dmabuf_v1` WSI + `wl_shm` fallback) verified with `vulkaninfo --summary`, `vkcube -m wayland`, `mpv --vo=gpu --gpu-api=vulkan`, and RetroArch `1.22.2` (`video_driver = "vulkan"`, Ozone UI `FPS: 60.00` and in-game PS1 `PCSX ReARMed` `007` `FPS: 56.76`).
 * **Hardware Video & Subsystems:** `hwvideo-player-wl` (`droidvdec` + `waylandsink`), `play-hwvideo` (`mpv --vo=gpu --gpu-api=vulkan` fallback), Audio (PipeWire), Wi-Fi (`wlan0`), Bluetooth (`mtk-bt-bridge` + `bluetooth` in OpenRC `default`), Sensors (`mtk-sensor-proxy` supervised via `supervise-daemon` + `sxmo_adaptivebrightness`), Camera (`mtk-camera-hal` + `camera-capture`), GPS (`mtk-mnld` + `android-gnss-hal` + `gnss-bridge` → `/dev/ttyGNSS`), and Cellular Modem (`modem-toggle.sh`, `md1:0` → `md1:4`).
 * **Standby / Power:** Verified `sxmo_state.sh set screenoff` → `cpu4` only at `powersave` `400 MHz`, `monitor-sensor` stopped, `-106.2 mA` discharge current (down from `-302 mA` active), and instant `unlock` back to `0-7` `schedutil`.
+
+---
+
+## Checkpoint Update — 2026-12-31 (Wayland-Only Cleanup & ModemManager1 Bridge)
+
+* **Wayland-Only Desktop:** X11/`dwm` packages and legacy X11 hooks removed; desktop runs purely on Sway (`1.12-rc3` / `wlroots 0.20.2`), `wvkbd-mobintl`, `sxmo-clock`, `sxmo-navbar`, and `wob` / `xob` Wayland overlays.
+* **Cellular Modem (`mtk-mm-bridge`):** Added native `org.freedesktop.ModemManager1` D-Bus bridge ([src/modem/mtk-mm-bridge.c](../src/modem/mtk-mm-bridge.c) → `/usr/local/bin/mtk-mm-bridge`) over `/dev/radio/pttycmd1`, `/dev/radio/pttynoti` (URC thread), and `ccmni0`, managed by [modem-toggle.sh](../overlay/usr/local/bin/modem-toggle.sh) and verified with `mmcli -L`, `mmcli -m any`, voice call, and SMS object lifecycle tests.

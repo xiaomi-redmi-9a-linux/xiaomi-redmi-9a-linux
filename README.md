@@ -1,6 +1,6 @@
 # Alpine Linux on Xiaomi Redmi 9A (`dandelion` / `blossom`)
 
-Complete native Linux port for the **Xiaomi Redmi 9A** (MediaTek Helio G25 / MT6765) running **Alpine Linux** with **Sxmo** (Sway Wayland compositor + `dwm` X11).
+Complete native Linux port for the **Xiaomi Redmi 9A** (MediaTek Helio G25 / MT6765) running **Alpine Linux** with **Sxmo** (Sway Wayland compositor).
 
 Boots directly from an external MicroSD card via native Android fastboot. **Internal eMMC storage (`/dev/mmcblk0*`) remains 100% untouched and safe.**
 
@@ -27,7 +27,7 @@ Boots directly from an external MicroSD card via native Android fastboot. **Inte
 | **Sensors** | ✅ Working | Native Rust proxy (`mtk-sensor-proxy`), FreeDesktop `net.hadess.SensorProxy`, Accelerometer (orientation/tilt), Ambient Light (lux), Proximity (near/far) |
 | **Wi-Fi & Networking** | ✅ Working | MediaTek WMT SDIO Wi-Fi (`wlan0`), live signal bars (`nmcli` bridge), static IP (`192.168.1.50`) |
 | **Bluetooth** | ✅ Working | Bluetooth 5.0 (MT6631), native Rust bridge (`mtk-bt-bridge`), BlueZ 5.86, scanning/pairing |
-| **Cellular Modem** | ✅ Working | MT6765 `MD1` LTE (`ccci_fsd`/`rpcd`/`mdinit` + `gsm0710muxd`), `modem-at` CLI, Sxmo Config RF toggle (`AT+CFUN=1/0`) |
+| **Cellular Modem** | ✅ Working | MT6765 `MD1` LTE (`ccci_fsd`/`rpcd`/`mdinit` + `gsm0710muxd`), `mtk-mm-bridge` (`org.freedesktop.ModemManager1` D-Bus bridge for `mmcli`/Sxmo calls, SMS & `ccmni0` data), `modem-at` CLI, Sxmo Config RF toggle (`AT+CFUN=1/0`) |
 | **Battery & Charging** | ✅ Working | True OCV fuelgauge, monotonic rate limiting, status bar glyph (`󰂉`) & percentage |
 | **USB Networking & Storage** | ✅ Working | USB RNDIS Ethernet (`rndis0` @ `172.16.42.1` + `dnsmasq`), MTP File Transfer (`umtprd` + FunctionFS), USB OTG Host Mode, ACM console, Sxmo Config toggles |
 | **Power Management** | ✅ Working | Runtime CPU hotplug (7 cores off on screenoff, 900 MHz clamp, instant 8-core wake), autosuspend/s2idle disabled, display/touchscreen sleep |
@@ -45,7 +45,7 @@ Boots directly from an external MicroSD card via native Android fastboot. **Inte
 
 ## 📱 Sxmo User Interface & Navigation Guide
 
-Sxmo (Simple X Mobile) runs on a customized build of **`dwm` (Dynamic Window Manager)** optimized for touchscreens and mobile physical buttons.
+Sxmo (Simple X Mobile) runs on the **Sway** Wayland compositor (`wlroots`) optimized for touchscreens and mobile physical buttons.
 
 ### 1. Interface Layout Overview
 
@@ -55,8 +55,8 @@ Sxmo (Simple X Mobile) runs on a customized build of **`dwm` (Dynamic Window Man
 +-----------------------------------------------------------+
 |                                                           |
 |                                                           |
-|                         10:45 PM                          |  <- Center Conky Clock
-|                     Mon 16 Nov 2026                       |
+|                         10:45 PM                          |  <- Center Desktop Clock
+|                     Mon 16 Nov 2026                       |     (sxmo-clock)
 |                                                           |
 |                                                           |
 |                                                           |
@@ -75,7 +75,7 @@ Sxmo (Simple X Mobile) runs on a customized build of **`dwm` (Dynamic Window Man
   * **Battery & Power (``):** Battery level circle and charging state.
   * **Clock (`10:45 PM`):** 12-hour local time with AM/PM indicator.
 * **Center Desktop Widget:**
-  * Rendered by native Wayland `sxmo-clock` (`wlr-layer-shell` + `pangocairo`) under Sway (or `conky` under X11) with bold 12-hour time, AM/PM, and full date.
+  * Rendered by native Wayland `sxmo-clock` (`wlr-layer-shell` + `pangocairo`) under Sway with bold 12-hour time, AM/PM, and full date.
 
 ---
 
@@ -104,8 +104,8 @@ Physical buttons on the Redmi 9A are managed by the Bonsai daemon (`bonsaid`) wi
   * **Scroll:** Swipe vertically up or down through list items.
   * **Select / Launch:** Tap the desired menu entry.
   * **Dismiss / Back:** Tap outside the menu area or swipe right to return to the previous screen.
-* **On-Screen Keyboard (`wvkbd` / `svkbd`):**
-  * `wvkbd-mobintl` (Wayland) or `svkbd-mobile-intl` (X11) can be toggled from the bottom edge gesture or **Menu -> Toggle Keyboard**.
+* **On-Screen Keyboard (`wvkbd`):**
+  * `wvkbd-mobintl` (Wayland) can be toggled from the bottom navbar or **Menu -> Toggle Keyboard**.
 
 ---
 
@@ -203,13 +203,13 @@ For in-depth hardware architecture and driver implementation details, refer to t
 * **[Audio Subsystem & Jack Detection](docs/audio.md):** MT6357 PMIC DAC switching, WirePlumber S16LE format locking, ALSA DL2 DMA routing, and `sxmo_jackmon` daemon.
 * **[Display & Power Management](docs/display-power.md):** MediaTek framebuffer blanking (`mtk-fb-blank`), Bonsai button debounce, and kernel LCM suspend handling.
 * **[Wi-Fi & Network Tracking](docs/network.md):** `nl80211` netlink `nmcli` bridge, RSSI signal quality math, and `wpa_supplicant` management.
-* **[Timezone & 12-Hour Clock Architecture](docs/time-clock.md):** Asia/Kolkata timezone configuration, `sxmobar` periodic runner, and centered Conky desktop clock.
+* **[Timezone & 12-Hour Clock Architecture](docs/time-clock.md):** Asia/Kolkata timezone configuration, `sxmobar` periodic runner, and centered `sxmo-clock` Wayland desktop clock.
 * **[Wayland Compositor & GPU Acceleration](docs/wayland.md):** Sway (`1.12-rc3` / `wlroots 0.20.2`) on `vkms` zero-copy `DISP_OVL`, PowerVR GE8320 `gles2` compositing, `zwp_linux_dmabuf_v1` clients, `pvr-vk-icd` Vulkan ICD, and `sxmo-clock`.
 * **[Hardware Video Decode](docs/HARDWARE_VIDEO_DECODE.md):** `droidvdec` + vendor HIDL OMX service, native C Wayland player (`hwvideo-player-wl`), multi-codec support (`H.264`, `H.265/HEVC`, `VP8`, `VP9`), and `mpv` fallback.
 * **[Camera Subsystem & App](docs/camera.md):** MediaTek Camera3 HIDL bring-up (`mtk-power-hal`, `android-graphics-allocator`, `mtk-camera-hal`, `IMapper@2.1` VINTF), `camera-capture` CLI, and `camera-app` live viewfinder GUI.
 * **[GPS / GNSS & Navigation](docs/gps.md):** MT6765 `mnld` + GNSS HIDL 2.0 (`0x6765` property shim), `gnss-bridge` PTY (`/dev/ttyGNSS`), `gpsd`, Sxmo Config toggle, and `nav-app` OSM + OSRM touch navigation.
 * **[Haptics / Vibrator](docs/haptics.md):** MT6357 `regulator_vibrator` sysfs interface, non-root `video` group udev rule, and `sxmo_vibrate` wrapper.
-* **[Cellular Modem Subsystem](docs/modem.md):** MT6765 `MD1` CCCI boot (`ccci_fsd`/`rpcd`/`mdinit`), `gsm0710muxd` AT channels, 32-bit property shim, `modem-at` CLI, and Sxmo Config toggle.
+* **[Cellular Modem Subsystem](docs/modem.md):** MT6765 `MD1` CCCI boot (`ccci_fsd`/`rpcd`/`mdinit`), `gsm0710muxd` AT channels, 32-bit property shim, `mtk-mm-bridge` (`org.freedesktop.ModemManager1` D-Bus bridge for `mmcli`/Sxmo calls, SMS, and `ccmni0` data), `modem-at` CLI, and Sxmo Config toggle.
 * **[Rootfs Builder & Scripts Guide](scripts/README.md):** Options, environment variables, proprietary blob staging, and MicroSD deployment for `build-alpine-rootfs.sh`.
 
 ---
