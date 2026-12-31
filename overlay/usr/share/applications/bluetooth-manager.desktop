@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Bluetooth
+Comment=Scan, pair, and connect Bluetooth devices
+Exec=/usr/local/bin/bluetooth-manager
+Icon=bluetooth
+Terminal=false
+Type=Application
+Categories=Settings;System;

@@ -72,6 +72,7 @@ write_line_app flowtime "$icon_hrg Flowtime" "flowtime"
 write_line_app foliate "$icon_bok Foliate" "foliate"
 write_line_app fm_radio_gui "$icon_rad FM Radio" "/usr/local/bin/fm_radio_gui"
 write_line_app wifi-manager "$icon_wif Wi-Fi" "/usr/local/bin/wifi-manager"
+write_line_app bluetooth-manager "$icon_bth Bluetooth" "/usr/local/bin/bluetooth-manager"
 write_line_app wifi-deauth-gui "$icon_wif Wi-Fi Deauth (USB)" "/usr/local/bin/wifi-deauth-gui"
 ( [ -n "$WAYLAND_DISPLAY" ] && command -v foot >/dev/null) && \
 	write_line "$icon_trm Foot" "foot $SHELL"
