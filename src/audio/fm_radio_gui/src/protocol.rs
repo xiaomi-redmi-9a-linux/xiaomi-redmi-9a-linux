@@ -33,8 +33,8 @@ pub fn send_cmd(cmd: &str, timeout_secs: u64) -> Option<String> {
 
 pub fn ensure_daemon() {
     if send_cmd("STATUS", 1).is_none() {
-        let _ = Command::new("/usr/local/bin/mtk_fm")
-            .arg("--daemon")
+        let _ = Command::new("doas")
+            .args(["/usr/local/bin/mtk_fm", "--daemon"])
             .spawn();
         std::thread::sleep(Duration::from_millis(400));
     }
