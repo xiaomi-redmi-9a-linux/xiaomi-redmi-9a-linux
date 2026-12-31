@@ -348,12 +348,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         if has_accel && accel_active {
             if let Some(file) = &gsensor_file {
+                gsensor_buf.fill(0);
                 let ret = unsafe {
                     libc::ioctl(file.as_raw_fd(), GSENSOR_IOCTL_READ_SENSORDATA, gsensor_buf.as_mut_ptr())
                 };
                 if ret >= 0 {
                     if let Ok(s) = std::str::from_utf8(&gsensor_buf) {
-                        let s = s.trim_matches('\0').trim();
+                        let s = s.split('\0').next().unwrap_or("").trim();
                         let parts: Vec<i32> = s.split_whitespace()
                             .filter_map(|p| u32::from_str_radix(p, 16).ok().map(|v| v as i32))
                             .collect();
