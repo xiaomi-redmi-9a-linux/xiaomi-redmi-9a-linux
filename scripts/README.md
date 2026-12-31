@@ -39,6 +39,8 @@ make rootfs
 | `STAGE_GLX_MODULES` | `0` | Set `1` to enable legacy Xorg `glamor-hybris` / `drihybris` staging. |
 | `BUILD_NATIVE_OMX` | `0` | Set `1` to rebuild `droidmedia` OMX backend (requires `GPU_SYSROOT`). |
 | `BUILD_GPU_BENCHMARK` | `0` | Set `1` to compile `src/gpu/gpu_fps_benchmark.c` into `overlay/usr/local/bin/`. |
+| `WIFI_SSID` / `WIFI_PSK` | unset | Optional Wi-Fi credentials written to `/etc/wpa_supplicant/wpa_supplicant.conf`. |
+| `WIFI_IP` / `WIFI_GATEWAY` / `WIFI_NETMASK` | unset (DHCP) | Set `WIFI_IP` (e.g. `192.168.1.81`) to configure static IP on `wlan0` instead of DHCP. |
 
 ### Example: Clean 8 GiB Build
 

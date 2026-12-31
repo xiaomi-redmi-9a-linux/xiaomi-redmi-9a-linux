@@ -169,17 +169,40 @@ cat << 'FSTAB' > "$BUILD_DIR/etc/fstab"
 /dev/mmcblk1p1  /boot   auto    defaults,noatime 0 0
 FSTAB
 
-# 5. Network & Sanitized Wi-Fi
-echo "[5/9] Configuring networking and Wi-Fi..."
-cat << 'INTERFACES' > "$BUILD_DIR/etc/network/interfaces"
+# 5. Network & Sanitized Wi-Fi (applied after overlay/ so env overrides are never clobbered)
+write_network_config() {
+    echo "[5/9] Configuring networking and Wi-Fi..."
+    mkdir -p "$BUILD_DIR/etc/network" "$BUILD_DIR/etc/conf.d" "$BUILD_DIR/etc/wpa_supplicant"
+
+    if [ -n "${WIFI_IP:-}" ]; then
+        cat << NETEOF > "$BUILD_DIR/etc/network/interfaces"
+auto lo
+iface lo inet loopback
+
+auto wlan0
+iface wlan0 inet static
+	address ${WIFI_IP}
+	netmask ${WIFI_NETMASK:-255.255.255.0}
+	gateway ${WIFI_GATEWAY:-192.168.1.1}
+NETEOF
+    else
+        cat << 'NETEOF' > "$BUILD_DIR/etc/network/interfaces"
 auto lo
 iface lo inet loopback
 
 auto wlan0
 iface wlan0 inet dhcp
-INTERFACES
+NETEOF
+    fi
 
-mkdir -p "$BUILD_DIR/etc/conf.d"
+    if [ -n "${WIFI_DNS:-}" ]; then
+        : > "$BUILD_DIR/etc/resolv.conf"
+        for ns in $WIFI_DNS; do
+            echo "nameserver $ns" >> "$BUILD_DIR/etc/resolv.conf"
+        done
+    fi
+}
+
 cat << 'WPACONF_D' > "$BUILD_DIR/etc/conf.d/wpa_supplicant"
 wpa_supplicant_if="wlan0"
 wpa_supplicant_args="-Dnl80211"
@@ -305,6 +328,8 @@ if [ -f "$SCRIPT_DIR/check-gpu.sh" ]; then
 fi
 # Ensure SUID on mtk_fm daemon for non-root audio control
 [ -f "$BUILD_DIR/usr/local/bin/mtk_fm" ] && chmod 4755 "$BUILD_DIR/usr/local/bin/mtk_fm"
+
+write_network_config
 
 # Copy kernel firmwares if available
 FW_DIR="${FW_DIR:-${REPO_DIR}/../kernel_xiaomi_blossom_linux/firmware}"

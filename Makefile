@@ -17,9 +17,12 @@ help:
 	@echo "  make clean       Remove out/ build artifacts and cached downloads"
 	@echo ""
 	@echo "Optional env vars:"
-	@echo "  WIFI_SSID=... WIFI_PSK=...   Pre-configure Wi-Fi in the generated image"
-	@echo "  SSH_PUBKEY_FILE=...          Pre-authorize an SSH public key"
-	@echo "  IMAGE_SIZE=8G                Override ext4 image size"
+	@echo "  WIFI_SSID=... WIFI_PSK=...        Pre-configure Wi-Fi in wpa_supplicant.conf"
+	@echo "  WIFI_IP=192.168.1.81              Use static IP on wlan0 (default: DHCP)"
+	@echo "  WIFI_GATEWAY=192.168.1.1          Static IP gateway (default: 192.168.1.1)"
+	@echo "  WIFI_NETMASK=255.255.255.0        Static IP netmask (default: 255.255.255.0)"
+	@echo "  SSH_PUBKEY_FILE=...               Pre-authorize an SSH public key"
+	@echo "  IMAGE_SIZE=8G                     Override ext4 image size"
 
 rootfs:
 	IMAGE_SIZE=$(IMAGE_SIZE) ./scripts/build-alpine-rootfs.sh $(IMAGE_OUT)
