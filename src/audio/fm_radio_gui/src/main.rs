@@ -406,23 +406,31 @@ impl AppContext {
         });
 
         let app_ctx = Rc::clone(self);
-        glib::idle_add_local(move || {
-            if let Ok(Some(resp)) = rx.try_recv() {
-                if resp.starts_with("OK") {
-                    let parts: Vec<&str> = resp.split_whitespace().collect();
-                    if parts.len() >= 2 {
-                        if let Ok(f) = parts[1].parse::<f32>() {
-                            app_ctx.state.borrow_mut().current_freq = f;
+        glib::timeout_add_local(Duration::from_millis(50), move || {
+            match rx.try_recv() {
+                Ok(resp_opt) => {
+                    if let Some(resp) = resp_opt {
+                        if resp.starts_with("OK") {
+                            let parts: Vec<&str> = resp.split_whitespace().collect();
+                            if parts.len() >= 2 {
+                                if let Ok(f) = parts[1].parse::<f32>() {
+                                    app_ctx.state.borrow_mut().current_freq = f;
+                                }
+                            }
                         }
                     }
+                    app_ctx.widgets.btn_seek_down.set_sensitive(true);
+                    app_ctx.widgets.btn_seek_up.set_sensitive(true);
+                    app_ctx.sync_ui();
+                    app_ctx.render_presets();
+                    glib::ControlFlow::Break
                 }
-                app_ctx.widgets.btn_seek_down.set_sensitive(true);
-                app_ctx.widgets.btn_seek_up.set_sensitive(true);
-                app_ctx.sync_ui();
-                app_ctx.render_presets();
-                glib::ControlFlow::Break
-            } else {
-                glib::ControlFlow::Continue
+                Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    app_ctx.widgets.btn_seek_down.set_sensitive(true);
+                    app_ctx.widgets.btn_seek_up.set_sensitive(true);
+                    glib::ControlFlow::Break
+                }
             }
         });
     }
@@ -444,7 +452,7 @@ impl AppContext {
         }
 
         self.state.borrow_mut().is_scanning = true;
-        self.widgets.btn_scan.set_label("⏳ Scanning (~30s)...");
+        self.widgets.btn_scan.set_label("⏳ Scanning...");
         self.widgets.btn_scan.set_sensitive(false);
         self.sync_ui();
 
@@ -455,7 +463,7 @@ impl AppContext {
         });
 
         let app_ctx = Rc::clone(self);
-        glib::idle_add_local(move || {
+        glib::timeout_add_local(Duration::from_millis(50), move || {
             if let Ok(resp_opt) = rx.try_recv() {
                 let mut new_stations = Vec::new();
                 if let Some(resp) = resp_opt {
