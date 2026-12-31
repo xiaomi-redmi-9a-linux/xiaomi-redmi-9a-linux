@@ -256,15 +256,8 @@ fi
 
 # Keep wpa_cli.sh from overlay/ (supports per-SSID static IP + DHCP fallback)
 
-# 6. SSH Configuration & Optional Authorized Key
-echo "[6/9] Configuring SSH server..."
-if [ -f "$BUILD_DIR/etc/ssh/sshd_config" ]; then
-    sed -i 's/^#PermitRootLogin.*/PermitRootLogin yes/' "$BUILD_DIR/etc/ssh/sshd_config"
-    sed -i 's/^#PubkeyAuthentication.*/PubkeyAuthentication yes/' "$BUILD_DIR/etc/ssh/sshd_config"
-    sed -i 's/^#PasswordAuthentication.*/PasswordAuthentication yes/' "$BUILD_DIR/etc/ssh/sshd_config"
-    grep -q "PermitEmptyPasswords yes" "$BUILD_DIR/etc/ssh/sshd_config" || echo "PermitEmptyPasswords yes" >> "$BUILD_DIR/etc/ssh/sshd_config"
-fi
-
+# 6. Pre-create SSH directories & Optional Authorized Key
+echo "[6/9] Preparing SSH authorized_keys..."
 mkdir -p "$BUILD_DIR/root/.ssh" "$BUILD_DIR/home/user/.ssh"
 chmod 0700 "$BUILD_DIR/root/.ssh" "$BUILD_DIR/home/user/.ssh"
 
@@ -288,6 +281,15 @@ fi
 echo "[7/9] Provisioning Alpine packages..."
 ensure_host_apk
 gpu_provision_alpine_packages "$BUILD_DIR"
+
+# Configure sshd after openssh package is installed
+if [ -f "$BUILD_DIR/etc/ssh/sshd_config" ]; then
+    sed -i 's/^#PermitRootLogin.*/PermitRootLogin yes/' "$BUILD_DIR/etc/ssh/sshd_config"
+    sed -i 's/^#PubkeyAuthentication.*/PubkeyAuthentication yes/' "$BUILD_DIR/etc/ssh/sshd_config"
+    sed -i 's/^#PasswordAuthentication.*/PasswordAuthentication yes/' "$BUILD_DIR/etc/ssh/sshd_config"
+    sed -i 's/^#PermitEmptyPasswords.*/PermitEmptyPasswords yes/' "$BUILD_DIR/etc/ssh/sshd_config"
+    grep -q "^PermitEmptyPasswords yes" "$BUILD_DIR/etc/ssh/sshd_config" || echo "PermitEmptyPasswords yes" >> "$BUILD_DIR/etc/ssh/sshd_config"
+fi
 
 # Ensure system users/groups normally created by apk .pre-install/--scripts
 # (cross-arch apk add --no-scripts skips them)
