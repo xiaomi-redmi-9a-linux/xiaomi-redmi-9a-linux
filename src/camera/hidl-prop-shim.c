@@ -53,6 +53,9 @@ int __system_property_get(const char *name, char *value) {
     if (my_strcmp(name, "hwservicemanager.ready") == 0) {
         return my_strcpy(value, "true");
     }
+    if (my_strcmp(name, "ro.vndk.version") == 0) {
+        return my_strcpy(value, "29");
+    }
     value[0] = '\0';
     return 0;
 }
