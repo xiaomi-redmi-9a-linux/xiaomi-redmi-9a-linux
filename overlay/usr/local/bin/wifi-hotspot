@@ -1,0 +1,112 @@
+#!/bin/sh
+# Manage MediaTek MT6631 SoftAP Wi-Fi Hotspot (ap0 @ 192.168.43.1/24 + DHCP + NAT)
+set -e
+
+IFACE="ap0"
+IP_ADDR="192.168.43.1/24"
+SUBNET="192.168.43.0/24"
+CONF="/etc/hostapd/hostapd-ap0.conf"
+HAPD_PID="/run/wifi-hotspot-hostapd.pid"
+DNSMASQ_PID="/run/wifi-hotspot-dnsmasq.pid"
+
+is_enabled() {
+	[ -f "$HAPD_PID" ] && kill -0 "$(cat "$HAPD_PID")" 2>/dev/null
+}
+
+start_hotspot() {
+	if is_enabled; then
+		echo "Wi-Fi Hotspot is already running"
+		return 0
+	fi
+	if ! command -v hostapd >/dev/null 2>&1; then
+		echo "Error: hostapd not installed." >&2
+		exit 1
+	fi
+	if [ ! -f "$CONF" ]; then
+		echo "Error: $CONF missing." >&2
+		exit 1
+	fi
+
+	ip link set "$IFACE" up
+	ip addr replace "$IP_ADDR" dev "$IFACE"
+
+	mkdir -p /run/hostapd
+	hostapd -B -P "$HAPD_PID" "$CONF"
+
+	if [ -f "$DNSMASQ_PID" ]; then
+		kill "$(cat "$DNSMASQ_PID")" 2>/dev/null || true
+		rm -f "$DNSMASQ_PID"
+	fi
+	if command -v dnsmasq >/dev/null 2>&1; then
+		dnsmasq \
+			--interface="$IFACE" \
+			--bind-interfaces \
+			--dhcp-range=192.168.43.2,192.168.43.50,12h \
+			--dhcp-option=3,192.168.43.1 \
+			--dhcp-option=6,1.1.1.1,8.8.8.8 \
+			--port=0 \
+			--pid-file="$DNSMASQ_PID"
+	fi
+
+	echo 1 > /proc/sys/net/ipv4/ip_forward
+	IPT=""
+	if command -v iptables-legacy >/dev/null 2>&1; then
+		IPT="iptables-legacy"
+	elif command -v iptables >/dev/null 2>&1; then
+		IPT="iptables"
+	fi
+	if [ -n "$IPT" ]; then
+		"$IPT" -t nat -C POSTROUTING -s "$SUBNET" ! -o "$IFACE" -j MASQUERADE 2>/dev/null || \
+			"$IPT" -t nat -A POSTROUTING -s "$SUBNET" ! -o "$IFACE" -j MASQUERADE 2>/dev/null || true
+	fi
+
+	echo "Wi-Fi Hotspot UP ($IFACE @ $IP_ADDR)"
+}
+
+stop_hotspot() {
+	if [ -f "$DNSMASQ_PID" ]; then
+		kill "$(cat "$DNSMASQ_PID")" 2>/dev/null || true
+		rm -f "$DNSMASQ_PID"
+	fi
+	if [ -f "$HAPD_PID" ]; then
+		kill "$(cat "$HAPD_PID")" 2>/dev/null || true
+		rm -f "$HAPD_PID"
+	fi
+	IPT=""
+	if command -v iptables-legacy >/dev/null 2>&1; then
+		IPT="iptables-legacy"
+	elif command -v iptables >/dev/null 2>&1; then
+		IPT="iptables"
+	fi
+	if [ -n "$IPT" ]; then
+		"$IPT" -t nat -D POSTROUTING -s "$SUBNET" ! -o "$IFACE" -j MASQUERADE 2>/dev/null || true
+	fi
+	ip addr flush dev "$IFACE" 2>/dev/null || true
+	ip link set "$IFACE" down 2>/dev/null || true
+	echo "Wi-Fi Hotspot disabled"
+}
+
+case "${1:-status}" in
+	start|on|enable) start_hotspot ;;
+	stop|off|disable) stop_hotspot ;;
+	toggle)
+		if is_enabled; then
+			stop_hotspot
+		else
+			start_hotspot
+		fi
+		;;
+	status)
+		if is_enabled; then
+			echo "Wi-Fi Hotspot is ENABLED"
+			exit 0
+		else
+			echo "Wi-Fi Hotspot is DISABLED"
+			exit 1
+		fi
+		;;
+	*)
+		echo "Usage: $0 {on|off|toggle|status}" >&2
+		exit 1
+		;;
+esac
