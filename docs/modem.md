@@ -37,3 +37,10 @@ Verified from a clean reboot (`md1:0` → `md1:4`) with `doas /usr/local/bin/mod
   - **Mode (Auto / 4G / 3G / 2G):** Switches RAT via `AT+ERAT=6` (Auto), `3` (4G LTE), `1` (3G UMTS), or `0` (2G GSM).
   - **RF: ON / OFF:** Calls `doas /usr/local/bin/modem-toggle.sh on/off`.
   - **Operator Lookup:** Built-in MCC/MNC table (`404`/`405` Indian circles + common global carriers). Without a SIM, the modem camps on one emergency-capable network (`+CREG: 0,2`), `AT+COPS=?` returns `ERROR`, and 4G LTE neighbor cells only report physical-layer signal (`MCC: 0`, `CID: 0FFFFFFF`, shown as `4G LTE Neighbor`).
+
+## 6. ModemManager1 D-Bus Bridge (`mtk-mm-bridge`) — Calls, SMS & Mobile Data
+Stock `ModemManager` rejects `gsm0710muxd` `/dev/pts/*` PTY symlinks (`invalid sysfs path read for tty/...`) and filters `ccmni0` (`port filtered: virtual device`), and cannot translate MediaTek `AT+CGACT`/`AT+CGPADDR` into `ccmni0` interface configuration.
+- **Bridge:** [src/modem/mtk-mm-bridge.c](../src/modem/mtk-mm-bridge.c) → `/usr/local/bin/mtk-mm-bridge` (compiled `aarch64` `musl` binary linked against `gio-2.0` + `pthread`).
+- **D-Bus Interfaces:** Owns `org.freedesktop.ModemManager1` on the system bus and exposes `Modem`, `Modem3gpp`, `Simple` (`Connect`/`Disconnect` via `AT+CGDCONT` + `AT+CGACT=1,1` + `AT+CGPADDR=1` + `ip addr add` on `ccmni0`), `Voice` (`ListCalls`, `CreateCall`, `DeleteCall`, `Call.Start` `ATD`, `Accept` `ATA`, `Hangup` `ATH`), `Messaging` (`List`, `Create`, `Delete`, `Sms.Send` `AT+CMGS`), `Sim`, and `Bearer`.
+- **URC Listener:** Dedicated `pthread` reading `/dev/radio/pttynoti` dispatches incoming calls (`RING` / `+CRING` / `+CLIP`), remote hangup (`NO CARRIER` / `BUSY`), and incoming SMS (`+CMTI` → `AT+CMGR`) to the GLib main loop via `g_idle_add` so `mmcli` and Sxmo (`sxmo_modemmonitor.sh`, `sxmo_modemdial.sh`, `sxmo_modemcall.sh`, `sxmo_modemsendsms.sh`) receive standard `CallAdded`/`StateChanged`/`Added` signals.
+- **Lifecycle:** Managed by [modem-toggle.sh](../overlay/usr/local/bin/modem-toggle.sh) (`on` stops stock `modemmanager` if running and launches `mtk-mm-bridge`; `off` stops `mtk-mm-bridge` and sets `AT+CFUN=0`).
