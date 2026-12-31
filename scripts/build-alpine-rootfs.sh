@@ -174,7 +174,20 @@ write_network_config() {
     echo "[5/9] Configuring networking and Wi-Fi..."
     mkdir -p "$BUILD_DIR/etc/network" "$BUILD_DIR/etc/conf.d" "$BUILD_DIR/etc/wpa_supplicant"
 
-    if [ -n "${WIFI_IP:-}" ]; then
+    if [ -n "${WIFI_IP:-}" ] && [ -n "${WIFI_SSID:-}" ]; then
+        # Smart per-SSID static IP: only this SSID uses static IP, other Wi-Fi networks use DHCP
+        cat << NETEOF > "$BUILD_DIR/etc/network/interfaces"
+auto lo
+iface lo inet loopback
+
+auto wlan0
+iface wlan0 inet dhcp
+NETEOF
+        cat << WSEOF > "$BUILD_DIR/etc/network/wifi-static.conf"
+# Per-SSID static IP overrides (all other SSIDs use DHCP)
+${WIFI_SSID} ${WIFI_IP}/24 ${WIFI_GATEWAY:-192.168.1.1} ${WIFI_DNS:-1.1.1.1}
+WSEOF
+    elif [ -n "${WIFI_IP:-}" ]; then
         cat << NETEOF > "$BUILD_DIR/etc/network/interfaces"
 auto lo
 iface lo inet loopback
@@ -236,33 +249,7 @@ update_config=1
 WPAEOF
 fi
 
-cat << 'WPACLISH' > "$BUILD_DIR/etc/wpa_supplicant/wpa_cli.sh"
-#!/bin/sh
-# Event hook for wpa_supplicant -> udhcpc on Alpine Linux
-IFNAME="${1}"
-ACTION="${2}"
-DHCPIDFILE="/var/run/udhcpc.${IFNAME}.pid"
-
-case "${ACTION}" in
-	CONNECTED)
-		logger -t wpa_cli "Interface ${IFNAME} CONNECTED: acquiring DHCP lease..."
-		if [ -e "${DHCPIDFILE}" ]; then
-			read -r DHCPID < "${DHCPIDFILE}"
-			kill -USR1 "${DHCPID}" 2>/dev/null || udhcpc -b -R -p "${DHCPIDFILE}" -i "${IFNAME}"
-		else
-			udhcpc -b -R -p "${DHCPIDFILE}" -i "${IFNAME}"
-		fi
-		;;
-	DISCONNECTED)
-		logger -t wpa_cli "Interface ${IFNAME} DISCONNECTED"
-		if [ -e "${DHCPIDFILE}" ]; then
-			read -r DHCPID < "${DHCPIDFILE}"
-			kill -USR2 "${DHCPID}" 2>/dev/null
-		fi
-		;;
-esac
-WPACLISH
-chmod +x "$BUILD_DIR/etc/wpa_supplicant/wpa_cli.sh"
+# Keep wpa_cli.sh from overlay/ (supports per-SSID static IP + DHCP fallback)
 
 # 6. SSH Configuration & Optional Authorized Key
 echo "[6/9] Configuring SSH server..."
