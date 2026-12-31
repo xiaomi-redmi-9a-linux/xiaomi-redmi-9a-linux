@@ -10,7 +10,7 @@ HAPD_PID="/run/wifi-hotspot-hostapd.pid"
 DNSMASQ_PID="/run/wifi-hotspot-dnsmasq.pid"
 
 is_enabled() {
-	[ -f "$HAPD_PID" ] && kill -0 "$(cat "$HAPD_PID")" 2>/dev/null
+	[ -f "$HAPD_PID" ] && [ -d "/proc/$(cat "$HAPD_PID" 2>/dev/null)" ]
 }
 
 start_hotspot() {
