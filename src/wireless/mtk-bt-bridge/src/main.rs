@@ -51,6 +51,8 @@ fn write_all(fd: libc::c_int, data: &[u8]) -> Result<(), String> {
             } else {
                 return Err(format!("write error on fd {}: {}", fd, err));
             }
+        } else {
+            return Err(format!("write returned 0 on fd {}", fd));
         }
     }
     Ok(())
@@ -301,6 +303,18 @@ fn main() {
                     if let Err(e) = write_all(vhci_fd, &data) {
                         eprintln!("[mtk-bt-bridge] Error forwarding to /dev/vhci: {}", e);
                     }
+                }
+            } else if n == 0 {
+                eprintln!("[mtk-bt-bridge] /dev/stpbt reached EOF");
+                break;
+            } else {
+                let err = std::io::Error::last_os_error();
+                if err.raw_os_error() != Some(libc::EAGAIN)
+                    && err.raw_os_error() != Some(libc::EWOULDBLOCK)
+                    && err.raw_os_error() != Some(libc::EINTR)
+                {
+                    eprintln!("[mtk-bt-bridge] /dev/stpbt read error: {}", err);
+                    break;
                 }
             }
         }
