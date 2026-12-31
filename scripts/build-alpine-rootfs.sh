@@ -172,8 +172,7 @@ cat << 'FSTAB' > "$BUILD_DIR/etc/fstab"
 FSTAB
 
 # 5. Network & Sanitized Wi-Fi (applied after overlay/ so env overrides are never clobbered)
-write_network_config
-setup_openrc_runlevels() {
+write_network_config() {
     echo "[5/9] Configuring networking and Wi-Fi..."
     mkdir -p "$BUILD_DIR/etc/network" "$BUILD_DIR/etc/conf.d" "$BUILD_DIR/etc/wpa_supplicant"
 
