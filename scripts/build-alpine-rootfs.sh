@@ -336,9 +336,14 @@ STOCK_DUMP="${STOCK_DUMP_DIR:-$WORKSPACE_DIR/Redmi9A-Stock-Android-10}"
 if [ -d "$STOCK_DUMP" ]; then
     echo "       Staging 32-bit Android 10 HALs from $STOCK_DUMP..."
     mkdir -p "$BUILD_DIR/system/bin" "$BUILD_DIR/system/lib" "$BUILD_DIR/vendor/bin" "$BUILD_DIR/vendor/lib" "$BUILD_DIR/vendor/etc"
-    for bin in linker hwservicemanager servicemanager; do
+    for bin in hwservicemanager servicemanager; do
         [ -f "$STOCK_DUMP/system/system/bin/$bin" ] && cp -a "$STOCK_DUMP/system/system/bin/$bin" "$BUILD_DIR/system/bin/$bin"
     done
+    if [ -s "$STOCK_DUMP/system/system/bin/bootstrap/linker" ]; then
+        cp -a "$STOCK_DUMP/system/system/bin/bootstrap/linker" "$BUILD_DIR/system/bin/linker"
+    elif [ -s "$STOCK_DUMP/system/system/bin/linker" ]; then
+        cp -a "$STOCK_DUMP/system/system/bin/linker" "$BUILD_DIR/system/bin/linker"
+    fi
     [ -d "$STOCK_DUMP/system/system/lib" ] && cp -a "$STOCK_DUMP/system/system/lib/." "$BUILD_DIR/system/lib/"
     [ -d "$STOCK_DUMP/vendor/bin" ] && cp -a "$STOCK_DUMP/vendor/bin/." "$BUILD_DIR/vendor/bin/"
     [ -d "$STOCK_DUMP/vendor/lib" ] && cp -a "$STOCK_DUMP/vendor/lib/." "$BUILD_DIR/vendor/lib/"

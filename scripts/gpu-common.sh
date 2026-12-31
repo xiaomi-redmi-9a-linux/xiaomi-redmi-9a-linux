@@ -209,7 +209,6 @@ gpu_stage_assets() {
 			gpu_log "  validated hybris override: $validated_stage"
 			for rel in \
 				libui.so.1.0.0 libui.so libui.so.1 \
-				libEGL.so.1.0.0 libEGL.so libEGL.so.1 \
 				libhybris/linker/q.so \
 				libdroidmedia.so; do
 				src="$validated_stage/usr/lib/$rel"
@@ -266,9 +265,24 @@ gpu_stage_assets() {
 		mkdir -p "$root_dir/usr/lib/gl4es"
 		cp -a "$repo_dir/overlay/usr/lib/gl4es/." "$root_dir/usr/lib/gl4es/"
 	fi
+	if [ -e "$repo_dir/overlay/usr/lib/libEGL.so.1.0.0" ]; then
+		cp -a "$repo_dir/overlay/usr/lib/libEGL.so.1.0.0" "$root_dir/usr/lib/libEGL.so.1.0.0"
+		ln -sfn libEGL.so.1.0.0 "$root_dir/usr/lib/libEGL.so.1"
+		ln -sfn libEGL.so.1.0.0 "$root_dir/usr/lib/libEGL.so"
+	fi
 	if [ -e "$repo_dir/overlay/usr/lib/libvulkan.so.1.2.183" ]; then
 		mkdir -p "$root_dir/usr/lib/libhybris"
-		cp -a "$repo_dir/overlay/usr/lib/libvulkan.so"* "$root_dir/usr/lib/"
+		cp -a "$repo_dir/overlay/usr/lib/libvulkan.so.1.2.183" "$root_dir/usr/lib/"
+		# Keep Alpine's vulkan-loader 1.4.x as libvulkan.so.1 for wlroots-0.20 when present
+		vk14="$(find "$root_dir/usr/lib" -maxdepth 1 -name 'libvulkan.so.1.4.*' | head -n 1)"
+		if [ -n "$vk14" ]; then
+			vk14_base="$(basename "$vk14")"
+			ln -sfn "$vk14_base" "$root_dir/usr/lib/libvulkan.so.1"
+			ln -sfn "$vk14_base" "$root_dir/usr/lib/libvulkan.so"
+		else
+			ln -sfn libvulkan.so.1.2.183 "$root_dir/usr/lib/libvulkan.so.1"
+			ln -sfn libvulkan.so.1.2.183 "$root_dir/usr/lib/libvulkan.so"
+		fi
 		[ -e "$repo_dir/overlay/usr/lib/libhybris/vulkanplatform_x11.so" ] && \
 			cp -a "$repo_dir/overlay/usr/lib/libhybris/vulkanplatform_x11.so" "$root_dir/usr/lib/libhybris/"
 		[ -e "$repo_dir/overlay/usr/lib/libhybris/vulkanplatform_null.so" ] && \
