@@ -355,6 +355,8 @@ fi
 
 # 9. Create ext4 loop image
 echo "[9/9] Generating ext4 filesystem image ($IMAGE_SIZE)..."
+# Ensure non-root mkfs.ext4 can read execute-only binaries (e.g. Alpine bbsuid 4111)
+find "$BUILD_DIR" -type f ! -perm -u+r -exec chmod u+r {} + 2>/dev/null || true
 rm -f "$IMAGE"
 fallocate -l "$IMAGE_SIZE" "$IMAGE"
 fakeroot mkfs.ext4 -O ^orphan_file -F -L "$IMAGE_LABEL" -d "$BUILD_DIR" "$IMAGE"
