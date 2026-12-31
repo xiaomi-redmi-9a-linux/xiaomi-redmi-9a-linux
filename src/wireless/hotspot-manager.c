@@ -176,7 +176,9 @@ int main(int argc, char **argv)
 
 	GtkCssProvider *css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css,
-		"window, dialog { background-color: #101318; color: #f0f3f7; }"
+		"window, dialog, menu, popover { background-color: #101318; color: #f0f3f7; }"
+		"menuitem { background-color: #181d26; color: #f0f3f7; padding: 12px 14px; font-size: 16px; }"
+		"menuitem:hover { background-color: #1a73e8; color: #ffffff; }"
 		"button { background: #1d222b; color: #f0f3f7; border: 1px solid #303846; border-radius: 12px; padding: 12px 14px; font-size: 16px; box-shadow: none; }"
 		"button:active { background: #1a73e8; }"
 		".card { background: #181d26; border: 1px solid #2b3342; border-radius: 14px; padding: 14px; }"
