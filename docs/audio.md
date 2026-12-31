@@ -174,3 +174,10 @@ Amberol exposes standard `org.mpris.MediaPlayer2` D-Bus interfaces managed via `
   - **4-pole headset with mic (`SW_MICROPHONE_INSERT=1`):** Switches to `Audio_MicSource1_Setting = ADC2`, `IN_ADC2`.
   - **Unplugged or 3-pole headphones (`SW_MICROPHONE_INSERT=0`):** Uses built-in mic (`ADC1`, `IN_ADC1`).
 - **PipeWire Source:** [`50-mtk-mic.conf`](../overlay/etc/pipewire/pipewire.conf.d/50-mtk-mic.conf) exposes `hw:1,1` as `alsa_input.mtk-mic` (`Microphone`, `S16LE`, `48000 Hz`, `disable-mmap = true`, `disable-tsched = true`) so PipeWire/PulseAudio apps can record directly.
+
+---
+
+## In-Call Audio Routing (Earpiece / Speakerphone / Headset)
+
+- **Earpiece Route:** [`sxmo_audio.sh`](../overlay/usr/bin/sxmo_audio.sh) adds `route earpiece` (`Voice_Amp_Switch = On`, `Handset_PGA_GAIN = 4Db`, speaker/headphone amps off) and exposes **Earpiece** in the Sxmo Audio menu.
+- **Call Setup & Teardown:** [`sxmo_modemaudio.sh`](../overlay/usr/bin/sxmo_modemaudio.sh) unmutes `Speech_DL_Mute`, `Speech_UL_Mute`, and `Speech_Mic_Mute`, ensures `Audio_ADC_1_Switch`/`Audio_ADC_2_Switch` are `On`, and routes active calls to **Headphones** (if plugged in) or **Earpiece** on `setup_audio`, then restores normal speaker/headphone output on `reset_audio` via [`sxmo_hook_hangup.sh`](../overlay/usr/share/sxmo/default_hooks/sxmo_hook_hangup.sh).

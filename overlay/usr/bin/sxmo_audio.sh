@@ -87,11 +87,12 @@ volset() {
 	pactl set-sink-volume @DEFAULT_SINK@ "$1"%
 }
 
-# Hardware Audio Routing (Speaker / Headphones / Both)
+# Hardware Audio Routing (Speaker / Headphones / Earpiece / Both)
 route() {
 	target="$1"
 	case "$target" in
 		headphones|hp)
+			amixer -c 1 sset Voice_Amp_Switch Off >/dev/null 2>&1
 			amixer -c 1 cset numid=4 0 >/dev/null 2>&1
 			amixer -c 1 cset numid=12 0 >/dev/null 2>&1
 			amixer -c 1 cset numid=5 0 >/dev/null 2>&1
@@ -104,6 +105,7 @@ route() {
 			notify-send -r 998 "$icon_hdp Audio Output" "Switched to Headphones" 2>/dev/null || true
 			;;
 		speaker|spk)
+			amixer -c 1 sset Voice_Amp_Switch Off >/dev/null 2>&1
 			amixer -c 1 cset numid=1 0 >/dev/null 2>&1
 			amixer -c 1 cset numid=2 0 >/dev/null 2>&1
 			amixer -c 1 cset numid=5 0 >/dev/null 2>&1
@@ -115,7 +117,18 @@ route() {
 			amixer -c 1 set 'Lineout_PGAR_GAIN' -- '4Db' >/dev/null 2>&1
 			notify-send -r 998 "$icon_spk Audio Output" "Switched to Built-in Speaker" 2>/dev/null || true
 			;;
+		earpiece|rcv)
+			amixer -c 1 cset numid=1 0 >/dev/null 2>&1
+			amixer -c 1 cset numid=2 0 >/dev/null 2>&1
+			amixer -c 1 cset numid=4 0 >/dev/null 2>&1
+			amixer -c 1 cset numid=5 0 >/dev/null 2>&1
+			amixer -c 1 cset numid=12 0 >/dev/null 2>&1
+			amixer -c 1 sset Voice_Amp_Switch On >/dev/null 2>&1
+			amixer -c 1 sset Handset_PGA_GAIN 4Db >/dev/null 2>&1
+			notify-send -r 998 "$icon_phn Audio Output" "Switched to Earpiece" 2>/dev/null || true
+			;;
 		both)
+			amixer -c 1 sset Voice_Amp_Switch Off >/dev/null 2>&1
 			amixer -c 1 cset numid=4 0 >/dev/null 2>&1
 			amixer -c 1 cset numid=4 1 >/dev/null 2>&1
 			amixer -c 1 cset numid=12 0 >/dev/null 2>&1
@@ -132,10 +145,13 @@ route() {
 			notify-send -r 998 "$icon_spk Audio Output" "Switched to Both (Speaker + Headphones)" 2>/dev/null || true
 			;;
 		get)
+			ear="$(amixer -c 1 sget Voice_Amp_Switch 2>/dev/null | grep -q "Item0: 'On'" && echo 1 || echo 0)"
 			spk="$(amixer -c 1 cget numid=4 2>/dev/null | grep ': values=' | cut -d= -f2)"
 			hp="$(amixer -c 1 cget numid=1 2>/dev/null | grep ': values=' | cut -d= -f2)"
 			combo="$(amixer -c 1 cget numid=5 2>/dev/null | grep ': values=' | cut -d= -f2)"
-			if [ "$combo" = "1" ]; then
+			if [ "$ear" = "1" ]; then
+				echo "earpiece"
+			elif [ "$combo" = "1" ]; then
 				echo "both"
 			elif [ "$hp" = "1" ] && [ "$spk" = "0" ]; then
 				echo "headphones"
@@ -148,17 +164,24 @@ route() {
 
 _routesubmenu() {
 	cur_route="$(route get)"
-	if [ "$cur_route" = "both" ]; then
+	if [ "$cur_route" = "earpiece" ]; then
+		printf "%s %s Route: Earpiece ^ true\n" "$icon_chk" "$icon_phn"
+		printf "  %s Switch to Speaker ^ route speaker\n" "$icon_spk"
+		printf "  %s Switch to Headphones ^ route headphones\n" "$icon_hdp"
+	elif [ "$cur_route" = "both" ]; then
 		printf "%s %s Route: Both ^ true\n" "$icon_chk" "$icon_spk"
 		printf "  %s Switch to Speaker ^ route speaker\n" "$icon_spk"
 		printf "  %s Switch to Headphones ^ route headphones\n" "$icon_hdp"
+		printf "  %s Switch to Earpiece ^ route earpiece\n" "$icon_phn"
 	elif [ "$cur_route" = "headphones" ]; then
 		printf "%s %s Route: Headphones ^ true\n" "$icon_chk" "$icon_hdp"
 		printf "  %s Switch to Speaker ^ route speaker\n" "$icon_spk"
+		printf "  %s Switch to Earpiece ^ route earpiece\n" "$icon_phn"
 		printf "  %s Switch to Both ^ route both\n" "$icon_spk"
 	else
 		printf "%s %s Route: Speaker ^ true\n" "$icon_chk" "$icon_spk"
 		printf "  %s Switch to Headphones ^ route headphones\n" "$icon_hdp"
+		printf "  %s Switch to Earpiece ^ route earpiece\n" "$icon_phn"
 		printf "  %s Switch to Both ^ route both\n" "$icon_spk"
 	fi
 }
