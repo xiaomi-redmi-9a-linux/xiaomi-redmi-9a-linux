@@ -142,18 +142,20 @@ for grp in wheel audio video input dialout plugdev disk; do
     fi
 done
 
-# 3. Setup OpenRC Runlevels (declarative from scripts/services.conf)
-echo "[3/9] Setting up OpenRC service links..."
-mkdir -p "$BUILD_DIR/etc/runlevels/sysinit" "$BUILD_DIR/etc/runlevels/boot" "$BUILD_DIR/etc/runlevels/default"
+# 3. OpenRC Runlevels helper (called after packages + overlay are installed)
+setup_openrc_runlevels() {
+    echo "[3/9] Setting up OpenRC service links..."
+    mkdir -p "$BUILD_DIR/etc/runlevels/sysinit" "$BUILD_DIR/etc/runlevels/boot" "$BUILD_DIR/etc/runlevels/default"
 
-if [ -f "$SERVICES_CONF" ]; then
-    while read -r runlevel svc; do
-        case "$runlevel" in
-            ""|\#*) continue ;;
-        esac
-        [ -f "$BUILD_DIR/etc/init.d/$svc" ] && ln -sf "/etc/init.d/$svc" "$BUILD_DIR/etc/runlevels/$runlevel/$svc"
-    done < "$SERVICES_CONF"
-fi
+    if [ -f "$SERVICES_CONF" ]; then
+        while read -r runlevel svc; do
+            case "$runlevel" in
+                ""|\#*) continue ;;
+            esac
+            [ -f "$BUILD_DIR/etc/init.d/$svc" ] && ln -sf "/etc/init.d/$svc" "$BUILD_DIR/etc/runlevels/$runlevel/$svc"
+        done < "$SERVICES_CONF"
+    fi
+}
 
 # 4. Hostname, DNS, and FSTAB
 echo "[4/9] Configuring hostname, DNS, and fstab..."
@@ -170,7 +172,8 @@ cat << 'FSTAB' > "$BUILD_DIR/etc/fstab"
 FSTAB
 
 # 5. Network & Sanitized Wi-Fi (applied after overlay/ so env overrides are never clobbered)
-write_network_config() {
+write_network_config
+setup_openrc_runlevels() {
     echo "[5/9] Configuring networking and Wi-Fi..."
     mkdir -p "$BUILD_DIR/etc/network" "$BUILD_DIR/etc/conf.d" "$BUILD_DIR/etc/wpa_supplicant"
 
@@ -216,6 +219,7 @@ NETEOF
     fi
 }
 
+mkdir -p "$BUILD_DIR/etc/conf.d"
 cat << 'WPACONF_D' > "$BUILD_DIR/etc/conf.d/wpa_supplicant"
 wpa_supplicant_if="wlan0"
 wpa_supplicant_args="-Dnl80211"
@@ -317,6 +321,7 @@ fi
 [ -f "$BUILD_DIR/usr/local/bin/mtk_fm" ] && chmod 4755 "$BUILD_DIR/usr/local/bin/mtk_fm"
 
 write_network_config
+setup_openrc_runlevels
 
 # Copy kernel firmwares if available
 FW_DIR="${FW_DIR:-${REPO_DIR}/../kernel_xiaomi_blossom_linux/firmware}"
