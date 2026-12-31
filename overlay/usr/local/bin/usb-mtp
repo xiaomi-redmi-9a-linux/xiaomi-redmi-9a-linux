@@ -73,11 +73,14 @@ stop_mtp() {
 		rm -f "$GADGET/configs/c.1/ffs.mtp" 2>/dev/null || true
 	fi
 	if [ -f "$PIDFILE" ]; then
-		kill "$(cat "$PIDFILE")" 2>/dev/null || true
+		pid="$(cat "$PIDFILE")"
+		kill "$pid" 2>/dev/null || true
+		sleep 0.1
+		kill -9 "$pid" 2>/dev/null || true
 		rm -f "$PIDFILE"
 	fi
 	if mountpoint -q "$FFS_DIR" 2>/dev/null; then
-		umount "$FFS_DIR" 2>/dev/null || true
+		umount "$FFS_DIR" 2>/dev/null || umount -l "$FFS_DIR" 2>/dev/null || true
 	fi
 	echo "USB Storage (MTP) disabled"
 }

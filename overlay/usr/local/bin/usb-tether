@@ -20,8 +20,6 @@ ensure_gadget() {
 	if ! mountpoint -q /sys/kernel/config 2>/dev/null; then
 		mount -t configfs none /sys/kernel/config 2>/dev/null || true
 	fi
-	[ -d "$GADGET" ] && return 0
-
 	mkdir -p "$GADGET/strings/0x409" "$GADGET/configs/c.1/strings/0x409" "$GADGET/functions/rndis.usb0"
 	echo "0x2717" > "$GADGET/idVendor"
 	echo "0xff40" > "$GADGET/idProduct"
