@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Monochrome
+Comment=Monochrome Music Player
+Exec=/usr/local/bin/monochrome
+Icon=audio-x-generic
+Terminal=false
+Categories=AudioVideo;Audio;Player;
