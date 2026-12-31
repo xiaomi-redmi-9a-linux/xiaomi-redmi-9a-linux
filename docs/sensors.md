@@ -105,6 +105,9 @@ superctl start sxmo_adaptivebrightness
 ```
 To preserve battery while locked/screen-off, `overlay/usr/bin/sxmo_adaptivebrightness.sh` stops `monitor-sensor --light` whenever `SXMO_STATE != unlock` (releasing the ALS claim so `mtk-sensor-proxy` drops to 0 wakeups/sec) and restarts it on unlock.
 
+### Auto-Rotate (`sxmo_autorotate.sh`)
+Toggled from the Sxmo Context Menu (**Autorotate**). [`overlay/usr/bin/sxmo_autorotate.sh`](../overlay/usr/bin/sxmo_autorotate.sh) monitors `monitor-sensor --accel` and calls `sxmo_rotate.sh` (`rotnormal`, `rotinvert`, `rotleft`, `rotright`) on Sway (`Virtual-1`). Like `sxmo_adaptivebrightness.sh`, it pauses `monitor-sensor --accel` whenever `SXMO_STATE != unlock` so `/dev/gsensor` stays idle in standby.
+
 ### Proximity Lock (`sxmo_proximitylock.sh`)
 During calls or screen-off state transitions, turns off display backlight and blocks touchscreen events when an object is near the earpiece.
 
