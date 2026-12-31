@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define MAX_PHOTOS 512
@@ -15,6 +16,7 @@ struct photo_item {
 	char *path;
 	char *name;
 	time_t mtime;
+	bool is_video;
 };
 
 struct gallery_app {
@@ -42,6 +44,60 @@ static bool has_image_ext(const char *name)
 	       strcasecmp(dot, ".bmp") == 0;
 }
 
+static bool has_video_ext(const char *name)
+{
+	const char *dot = strrchr(name, '.');
+	if (!dot)
+		return false;
+	return strcasecmp(dot, ".mp4") == 0 ||
+	       strcasecmp(dot, ".mkv") == 0 ||
+	       strcasecmp(dot, ".webm") == 0 ||
+	       strcasecmp(dot, ".mov") == 0 ||
+	       strcasecmp(dot, ".avi") == 0;
+}
+
+static void launch_video_player(const char *path)
+{
+	pid_t pid = fork();
+	if (pid == 0) {
+		setsid();
+		if (fork() == 0) {
+			execlp("/usr/local/bin/play-hwvideo", "play-hwvideo", path, NULL);
+			execlp("mpv", "mpv", path, NULL);
+			_exit(127);
+		}
+		_exit(0);
+	}
+	if (pid > 0)
+		waitpid(pid, NULL, 0);
+}
+
+static GdkPixbuf *get_video_thumb(const char *path, const char *name)
+{
+	const char *home = getenv("HOME");
+	if (!home)
+		home = "/home/user";
+	char cdir[512], tpath[1024];
+	snprintf(cdir, sizeof(cdir), "%s/.cache/gallery-thumbs", home);
+	mkdir(cdir, 0755);
+	snprintf(tpath, sizeof(tpath), "%s/%s.jpg", cdir, name);
+
+	struct stat st_vid, st_thm;
+	if (stat(tpath, &st_thm) != 0 || (stat(path, &st_vid) == 0 && st_vid.st_mtime > st_thm.st_mtime)) {
+		pid_t pid = fork();
+		if (pid == 0) {
+			execlp("ffmpeg", "ffmpeg", "-y", "-loglevel", "quiet",
+			       "-i", path, "-vframes", "1", "-vf", "scale=200:-1",
+			       tpath, NULL);
+			_exit(127);
+		}
+		if (pid > 0) {
+			waitpid(pid, NULL, 0);
+		}
+	}
+	return gdk_pixbuf_new_from_file_at_scale(tpath, 200, 200, TRUE, NULL);
+}
+
 static int cmp_mtime_desc(const void *a, const void *b)
 {
 	const struct photo_item *pa = a;
@@ -60,7 +116,10 @@ static void scan_dir(struct gallery_app *app, const char *dir_path)
 		return;
 	struct dirent *ent;
 	while ((ent = readdir(d)) != NULL && app->count < MAX_PHOTOS) {
-		if (ent->d_name[0] == '.' || !has_image_ext(ent->d_name))
+		if (ent->d_name[0] == '.')
+			continue;
+		bool is_vid = has_video_ext(ent->d_name);
+		if (!is_vid && !has_image_ext(ent->d_name))
 			continue;
 		char full[1024];
 		snprintf(full, sizeof(full), "%s/%s", dir_path, ent->d_name);
@@ -70,6 +129,7 @@ static void scan_dir(struct gallery_app *app, const char *dir_path)
 		app->items[app->count].path = strdup(full);
 		app->items[app->count].name = strdup(ent->d_name);
 		app->items[app->count].mtime = st.st_mtime;
+		app->items[app->count].is_video = is_vid;
 		app->count++;
 	}
 	closedir(d);
@@ -88,6 +148,10 @@ static void show_photo(struct gallery_app *app, int idx)
 {
 	if (idx < 0 || idx >= app->count)
 		return;
+	if (app->items[idx].is_video) {
+		launch_video_player(app->items[idx].path);
+		return;
+	}
 	app->cur_idx = idx;
 	gtk_label_set_text(GTK_LABEL(app->viewer_title), app->items[idx].name);
 
@@ -133,13 +197,15 @@ static void populate_grid(struct gallery_app *app)
 	const char *home = getenv("HOME");
 	if (!home)
 		home = "/home/user";
-	char p1[512], p2[512], p3[512];
+	char p1[512], p2[512], p3[512], p4[512];
 	snprintf(p1, sizeof(p1), "%s/Pictures", home);
 	snprintf(p2, sizeof(p2), "%s/screenshots", home);
 	snprintf(p3, sizeof(p3), "%s/DCIM", home);
+	snprintf(p4, sizeof(p4), "%s/Videos", home);
 	scan_dir(app, p1);
 	scan_dir(app, p2);
 	scan_dir(app, p3);
+	scan_dir(app, p4);
 
 	if (app->count > 1)
 		qsort(app->items, (size_t)app->count, sizeof(app->items[0]), cmp_mtime_desc);
@@ -155,20 +221,26 @@ static void populate_grid(struct gallery_app *app)
 
 		GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
 		GError *err = NULL;
-		GdkPixbuf *thumb = gdk_pixbuf_new_from_file_at_scale(
-			app->items[i].path, 200, 200, TRUE, &err);
+		GdkPixbuf *thumb = app->items[i].is_video
+			? get_video_thumb(app->items[i].path, app->items[i].name)
+			: gdk_pixbuf_new_from_file_at_scale(app->items[i].path, 200, 200, TRUE, &err);
 		if (err)
 			g_error_free(err);
 
 		GtkWidget *img = thumb ? gtk_image_new_from_pixbuf(thumb)
-				       : gtk_image_new_from_icon_name("image-x-generic", GTK_ICON_SIZE_DIALOG);
+				       : gtk_image_new_from_icon_name(app->items[i].is_video ? "video-x-generic" : "image-x-generic", GTK_ICON_SIZE_DIALOG);
 		if (thumb)
 			g_object_unref(thumb);
 
 		gtk_widget_set_size_request(img, 200, 200);
 		gtk_box_pack_start(GTK_BOX(vbox), img, FALSE, FALSE, 0);
 
-		GtkWidget *lbl = gtk_label_new(app->items[i].name);
+		char lbl_buf[300];
+		if (app->items[i].is_video)
+			snprintf(lbl_buf, sizeof(lbl_buf), "▶ %s", app->items[i].name);
+		else
+			snprintf(lbl_buf, sizeof(lbl_buf), "%s", app->items[i].name);
+		GtkWidget *lbl = gtk_label_new(lbl_buf);
 		gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_MIDDLE);
 		gtk_label_set_max_width_chars(GTK_LABEL(lbl), 18);
 		gtk_box_pack_start(GTK_BOX(vbox), lbl, FALSE, FALSE, 0);
@@ -276,7 +348,7 @@ int main(int argc, char **argv)
 	gtk_box_pack_end(GTK_BOX(header), refresh_btn, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(grid_page), header, FALSE, FALSE, 0);
 
-	app.empty_label = gtk_label_new("No photos found in ~/Pictures or ~/screenshots");
+	app.empty_label = gtk_label_new("No photos or videos found in ~/Pictures, ~/Videos, or ~/screenshots");
 	gtk_widget_set_margin_top(app.empty_label, 40);
 	gtk_box_pack_start(GTK_BOX(grid_page), app.empty_label, FALSE, FALSE, 0);
 
