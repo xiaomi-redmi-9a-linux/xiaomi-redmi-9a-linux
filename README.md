@@ -19,15 +19,16 @@ Boots directly from an external MicroSD card via native Android fastboot. **Inte
 | **Backlight Control** | ✅ Working | PWM brightness (`/sys/class/leds/lcd-backlight/brightness`) |
 | **Hardware Keys** | ✅ Working | PMIC Power button + Volume Up/Down with Bonsai debounce |
 | **Audio (Speaker, Jack & Mic)**| ✅ Working | Built-in speaker, 3.5mm jack & headset mic auto-detection (`sxmo_jackmon`), built-in mic (`ADC1`/`IN_ADC1`), PipeWire `alsa_input.mtk-mic` |
-| **Camera (Rear & Front)** | ✅ Working | Rear 13MP (`hynix_hi1337_i`) & Front 5MP (`gc_gc5035_i`) via MTK Camera3 HIDL, live Wayland/GTK3 viewfinder & PNG capture (`camera-app`) |
+| **Camera (Rear & Front)** | ✅ Working | Rear 13MP (`hynix_hi1337_i`) & Front 5MP (`gc_gc5035_i`) via MTK Camera3 HIDL, live Wayland viewfinder, PNG capture & H.264/AAC MP4 video recording (`camera-app`), Gallery photo/video viewer (`gallery-app`) |
+| **Flashlight / Torch** | ✅ Working | Rear `torch-light0` LED (`sy7803`), non-root `video` permissions, Sxmo Context Menu toggle (`sxmo_flashtoggle.sh`) |
 | **GPS / GNSS & Navigation** | ✅ Working | MT6765 `mnld` + GNSS HIDL 2.0 (`0x6765`), `gnss-bridge` (`/dev/ttyGNSS`), `gpsd`, Sxmo Config toggle, touch OSM + OSRM navigation (`nav-app`) |
 | **Haptics / Vibrator** | ✅ Working | MT6357 `regulator_vibrator` (`/sys/class/leds/vibrator`), non-root udev permissions, Sxmo `sxmo_vibrate` integration |
 | **Music Player** | ✅ Working | Amberol touch music player (`amberol`), MPRIS lockscreen media controls (`playerctl`), PipeWire S16LE |
 | **FM Radio** | ✅ Working | Built-in MT6631 FM receiver, loudspeaker & headphone routing, native Rust GTK3 touch GUI (`fm_radio_gui`), seek/scan |
 | **Sensors** | ✅ Working | Native Rust proxy (`mtk-sensor-proxy`), FreeDesktop `net.hadess.SensorProxy`, Accelerometer (orientation/tilt), Ambient Light (lux), Proximity (near/far) |
-| **Wi-Fi & Networking** | ✅ Working | MediaTek WMT SDIO Wi-Fi (`wlan0`), live signal bars (`nmcli` bridge), static IP (`192.168.1.50`) |
+| **Wi-Fi & Networking** | ✅ Working | MediaTek WMT SDIO Wi-Fi (`wlan0`), concurrent SoftAP Hotspot (`ap0` via `wifi-hotspot`), Wi-Fi Direct (`p2p0`), live signal bars (`nmcli` bridge), static IP (`192.168.1.50`) |
 | **Bluetooth** | ✅ Working | Bluetooth 5.0 (MT6631), native Rust bridge (`mtk-bt-bridge` with H4 framing), BlueZ 5.86, PipeWire A2DP/HFP (`pipewire-spa-bluez`) |
-| **Cellular Modem** | ✅ Working | MT6765 `MD1` LTE (`ccci_fsd`/`rpcd`/`mdinit` + `gsm0710muxd`), `mtk-mm-bridge` (`org.freedesktop.ModemManager1` D-Bus bridge for `mmcli`/Sxmo calls, SMS & `ccmni0` data), `modem-at` CLI, Sxmo Config RF toggle (`AT+CFUN=1/0`) |
+| **Cellular Modem** | ✅ Working | MT6765 `MD1` LTE (`ccci_fsd`/`rpcd`/`mdinit` + `gsm0710muxd`), `mtk-mm-bridge` (`org.freedesktop.ModemManager1` D-Bus bridge for `mmcli`/Sxmo calls, SMS, Dual-SIM `sim1`/`sim2`, & `ccmni0` data), `modem-at` CLI, Sxmo Config RF toggle (`AT+CFUN=1/0`) |
 | **Battery & Charging** | ✅ Working | True OCV fuelgauge, monotonic rate limiting, status bar glyph (`󰂉`) & percentage |
 | **USB Networking & Storage** | ✅ Working | USB RNDIS Ethernet (`rndis0` @ `172.16.42.1` + `dnsmasq`), MTP File Transfer (`umtprd` + FunctionFS), USB OTG Host Mode, ACM console, Sxmo Config toggles |
 | **Power Management** | ✅ Working | Runtime CPU hotplug (7 cores off on screenoff, 900 MHz clamp, instant 8-core wake), autosuspend/s2idle disabled, display/touchscreen sleep |
