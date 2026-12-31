@@ -305,7 +305,17 @@ ensure_sys_user() {
 }
 ensure_sys_user messagebus 101
 ensure_sys_user klogd 102
+ensure_sys_user dnsmasq 103
+ensure_sys_user polkitd 104
 ensure_sys_user sshd 22
+ensure_sys_group() {
+    local name="$1" gid="$2"
+    if ! grep -q "^${name}:" "$BUILD_DIR/etc/group" 2>/dev/null; then
+        echo "${name}:x:${gid}:" >> "$BUILD_DIR/etc/group"
+    fi
+}
+ensure_sys_group pipewire 105
+ensure_sys_group seat 106
 
 if [ -x "$BUILD_DIR/sbin/openrc" ] && [ ! -e "$BUILD_DIR/bin/openrc" ]; then
     mkdir -p "$BUILD_DIR/bin"
@@ -415,7 +425,10 @@ echo "[9/9] Generating ext4 filesystem image ($IMAGE_SIZE)..."
 find "$BUILD_DIR" -type f ! -perm -u+r -exec chmod u+r {} + 2>/dev/null || true
 rm -f "$IMAGE"
 fallocate -l "$IMAGE_SIZE" "$IMAGE"
-fakeroot mkfs.ext4 -O ^orphan_file -F -L "$IMAGE_LABEL" -d "$BUILD_DIR" "$IMAGE"
+fakeroot sh -c '
+    [ -d "$1/home/user" ] && chown -R 1000:1000 "$1/home/user"
+    mkfs.ext4 -O ^orphan_file -F -L "$2" -d "$1" "$3"
+' -- "$BUILD_DIR" "$IMAGE_LABEL" "$IMAGE"
 chmod 0666 "$IMAGE"
 
 echo "======================================================================"
