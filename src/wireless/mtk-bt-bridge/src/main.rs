@@ -69,6 +69,46 @@ fn open_nonblock(path: &str, flags: libc::c_int) -> Result<libc::c_int, String> 
     Ok(fd)
 }
 
+/// Returns the total H4 packet length (including the 1-byte packet indicator)
+/// if `buf` holds at least a complete header and full payload.
+fn h4_packet_len(buf: &[u8]) -> Option<usize> {
+    if buf.is_empty() {
+        return None;
+    }
+    let total = match buf[0] {
+        0x01 | 0x03 => {
+            if buf.len() < 4 {
+                return None;
+            }
+            4 + (buf[3] as usize)
+        }
+        0x02 => {
+            if buf.len() < 5 {
+                return None;
+            }
+            5 + (u16::from_le_bytes([buf[3], buf[4]]) as usize)
+        }
+        0x04 => {
+            if buf.len() < 3 {
+                return None;
+            }
+            3 + (buf[2] as usize)
+        }
+        0x05 => {
+            if buf.len() < 5 {
+                return None;
+            }
+            5 + ((u16::from_le_bytes([buf[3], buf[4]]) & 0x3fff) as usize)
+        }
+        _ => return Some(1),
+    };
+    if buf.len() >= total {
+        Some(total)
+    } else {
+        None
+    }
+}
+
 fn main() {
     println!("[mtk-bt-bridge] Starting MediaTek MT6631 Bluetooth VHCI bridge...");
 
@@ -157,6 +197,7 @@ fn main() {
     let mut buf = [0u8; 4096];
     println!("[mtk-bt-bridge] Entering active event loop...");
 
+    let mut stp_rx_buf: Vec<u8> = Vec::with_capacity(4096);
     while RUNNING.load(Ordering::Relaxed) {
         let mut poll_fds = [
             libc::pollfd {
@@ -234,23 +275,32 @@ fn main() {
                 )
             };
             if n > 0 {
-                let mut data = buf[..n as usize].to_vec();
+                stp_rx_buf.extend_from_slice(&buf[..n as usize]);
 
-                // Quirk 2: Patch Read Local Extended Features (Page 2) Command Complete Event
-                // MT6631 sets bit 2 of features[0] (LMP_SYNC_TRAIN = 0x04) in Page 2, but
-                // does not actually support Synchronization Train. Clear bit 2 so kernel
-                // skips issuing HCI_OP_READ_SYNC_TRAIN_PARAMS completely.
-                if data.len() >= 10 && data[0] == 0x04 && data[1] == 0x0e {
-                    let opcode = (data[4] as u16) | ((data[5] as u16) << 8);
-                    if opcode == 0x1004 && data[7] == 0x02 {
-                        // Page 2 Extended Features: features[0] is at index 9
-                        data[9] &= !0x04; // Clear LMP_SYNC_TRAIN
+                while let Some(pkt_len) = h4_packet_len(&stp_rx_buf) {
+                    let mut data: Vec<u8> = stp_rx_buf.drain(..pkt_len).collect();
+
+                    // Drop unexpected non-H4 leading byte if stream ever desynced
+                    if data.len() == 1 && !matches!(data[0], 0x01..=0x05) {
+                        continue;
                     }
-                }
 
-                // Forward packet to kernel Virtual HCI
-                if let Err(e) = write_all(vhci_fd, &data) {
-                    eprintln!("[mtk-bt-bridge] Error forwarding to /dev/vhci: {}", e);
+                    // Quirk 2: Patch Read Local Extended Features (Page 2) Command Complete Event
+                    // MT6631 sets bit 2 of features[0] (LMP_SYNC_TRAIN = 0x04) in Page 2, but
+                    // does not actually support Synchronization Train. Clear bit 2 so kernel
+                    // skips issuing HCI_OP_READ_SYNC_TRAIN_PARAMS completely.
+                    if data.len() >= 10 && data[0] == 0x04 && data[1] == 0x0e {
+                        let opcode = (data[4] as u16) | ((data[5] as u16) << 8);
+                        if opcode == 0x1004 && data[7] == 0x02 {
+                            // Page 2 Extended Features: features[0] is at index 9
+                            data[9] &= !0x04; // Clear LMP_SYNC_TRAIN
+                        }
+                    }
+
+                    // Forward one complete H4 packet per write() to kernel Virtual HCI
+                    if let Err(e) = write_all(vhci_fd, &data) {
+                        eprintln!("[mtk-bt-bridge] Error forwarding to /dev/vhci: {}", e);
+                    }
                 }
             }
         }
