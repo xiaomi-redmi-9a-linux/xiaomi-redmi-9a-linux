@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Sxmo (Sway)
+Comment=Simple X Mobile on Sway
+Exec=sxmo_swayinit.sh
+Type=Application
+DesktopNames=sway

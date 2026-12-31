@@ -135,7 +135,7 @@ if ! grep -q "^user:" "$BUILD_DIR/etc/passwd" 2>/dev/null; then
     echo "user::19000:0:99999:7:::" >> "$BUILD_DIR/etc/shadow"
     echo "user:x:1000:" >> "$BUILD_DIR/etc/group"
 fi
-for grp in wheel audio video input dialout plugdev disk; do
+for grp in wheel audio video input dialout plugdev disk seat; do
     if grep -q "^${grp}:" "$BUILD_DIR/etc/group" 2>/dev/null; then
         sed -i "s/^${grp}:.*/&,user/" "$BUILD_DIR/etc/group"
         sed -i "s/,user,user/,user/" "$BUILD_DIR/etc/group"
