@@ -163,3 +163,14 @@ Amberol exposes standard `org.mpris.MediaPlayer2` D-Bus interfaces managed via `
   playerctl stop        # Stop playback
   ```
 * **Lockscreen Playback:** Audio continues playing in the background after Sxmo screenoff calls `sxmo_wm.sh display off`. Waking the screen restores the player state seamlessly without stuttering or pipe drops.
+
+---
+
+## Microphone Capture (Built-in & 3.5mm Headset Mic)
+
+- **ALSA Capture Device:** `hw:1,1` (`MultiMedia1_Capture`), requiring `Audio_ADC_1_Switch = On`, `Audio_ADC_2_Switch = On`, and preamp routing (`Audio_Preamp1_Switch` / `Audio_Preamp2_Switch`).
+- **Built-in Mic (Default):** Enabled at boot by [`01-audio.start`](../overlay/etc/local.d/01-audio.start) using `Audio_MicSource1_Setting = ADC1` and `IN_ADC1`.
+- **3.5mm Headset Mic Auto-Switching:** [`sxmo_jackmon`](../src/audio/sxmo_jackmon.c) monitors `SW_MICROPHONE_INSERT` on `/dev/input/by-path/platform-mt635x-accdet-event`:
+  - **4-pole headset with mic (`SW_MICROPHONE_INSERT=1`):** Switches to `Audio_MicSource1_Setting = ADC2`, `IN_ADC2`.
+  - **Unplugged or 3-pole headphones (`SW_MICROPHONE_INSERT=0`):** Uses built-in mic (`ADC1`, `IN_ADC1`).
+- **PipeWire Source:** [`50-mtk-mic.conf`](../overlay/etc/pipewire/pipewire.conf.d/50-mtk-mic.conf) exposes `hw:1,1` as `alsa_input.mtk-mic` (`Microphone`, `S16LE`, `48000 Hz`, `disable-mmap = true`, `disable-tsched = true`) so PipeWire/PulseAudio apps can record directly.
