@@ -1,0 +1,32 @@
+#!/bin/sh
+# Manage per-SSID static IP entries in /etc/network/wifi-static.conf
+CONF="/etc/network/wifi-static.conf"
+mkdir -p /etc/network
+[ -f "$CONF" ] || printf "# <SSID> <IP/CIDR> <GATEWAY> [DNS]\n" > "$CONF"
+
+case "${1:-}" in
+	set)
+		SSID="$2"
+		IP="$3"
+		GW="$4"
+		DNS="${5:-1.1.1.1}"
+		[ -n "$SSID" ] && [ -n "$IP" ] && [ -n "$GW" ] || exit 1
+		TMP="$(mktemp)"
+		grep -v -F "${SSID} " "$CONF" > "$TMP" 2>/dev/null || true
+		printf "%s %s %s %s\n" "$SSID" "$IP" "$GW" "$DNS" >> "$TMP"
+		mv "$TMP" "$CONF"
+		chmod 644 "$CONF"
+		;;
+	del)
+		SSID="$2"
+		[ -n "$SSID" ] || exit 1
+		TMP="$(mktemp)"
+		grep -v -F "${SSID} " "$CONF" > "$TMP" 2>/dev/null || true
+		mv "$TMP" "$CONF"
+		chmod 644 "$CONF"
+		;;
+	*)
+		echo "Usage: $0 {set <SSID> <IP/CIDR> <GW> [DNS] | del <SSID>}" >&2
+		exit 1
+		;;
+esac

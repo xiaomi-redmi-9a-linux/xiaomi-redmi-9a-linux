@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Wi-Fi
+Comment=Connect and manage Wi-Fi networks
+Exec=/usr/local/bin/wifi-manager
+Icon=network-wireless
+Terminal=false
+Type=Application
+Categories=Settings;Network;
