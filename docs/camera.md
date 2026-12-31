@@ -66,3 +66,8 @@ droid-media-run camera-capture -c 1 -o /tmp/front.ppm
 
 * `scripts/build-alpine-rootfs.sh` enables `mtk-power-hal`, `android-graphics-allocator`, and `mtk-camera-hal` in the `default` OpenRC runlevel.
 * `scripts/gpu-common.sh` sets `android.hardware.graphics.mapper` to `@2.1::IMapper/default` and ensures `android.hardware.graphics.allocator` `@2.0::IAllocator/default` is declared in `/vendor/etc/vintf/manifest.xml`.
+
+## Video Recording (`PHOTO | VIDEO`)
+
+* `camera-app` includes a **PHOTO | VIDEO** mode toggle in the bottom bar.
+* In **VIDEO** mode, tapping the red record button spawns `ffmpeg` (`libx264` `-preset ultrafast -tune zerolatency` + `aac` from PipeWire `default` source) via a bounded background frame-writer thread (`VideoRecorder`), saving H.264/AAC MP4 clips to `~/Videos/VID_YYYYMMDD_HHMMSS.mp4` with a live `REC MM:SS` badge.

@@ -25,9 +25,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <deque>
 #include <dlfcn.h>
 #include <mutex>
 #include <string>
+#include <sys/wait.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -772,6 +775,124 @@ static std::string make_photo_path(std::string &short_name) {
     return dir + "/" + fname;
 }
 
+static std::string make_video_path(std::string &short_name) {
+    const char *home = getenv("HOME");
+    if (!home || !*home) home = "/home/user";
+    std::string dir = std::string(home) + "/Videos";
+    mkdir(dir.c_str(), 0755);
+    time_t now = time(nullptr);
+    struct tm tm_now;
+    localtime_r(&now, &tm_now);
+    char fname[64];
+    snprintf(fname, sizeof(fname), "VID_%04d%02d%02d_%02d%02d%02d.mp4",
+             tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday,
+             tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec);
+    short_name = fname;
+    return dir + "/" + fname;
+}
+
+struct VideoRecorder {
+    bool active = false;
+    uint32_t rec_w = 0, rec_h = 0;
+    time_t start_time = 0;
+    std::string short_name;
+    pid_t pid = -1;
+    int pipe_fd = -1;
+    std::mutex mtx;
+    std::condition_variable cv;
+    std::deque<std::vector<uint8_t>> queue;
+    bool stopping = false;
+    std::thread writer;
+
+    bool start(uint32_t w, uint32_t h) {
+        if (active) return false;
+        std::string full_path = make_video_path(short_name);
+        int pfd[2];
+        if (pipe(pfd) < 0) return false;
+        pid_t child = fork();
+        if (child < 0) {
+            close(pfd[0]); close(pfd[1]);
+            return false;
+        }
+        if (child == 0) {
+            dup2(pfd[0], STDIN_FILENO);
+            close(pfd[0]);
+            close(pfd[1]);
+            int devnull = open("/dev/null", O_WRONLY);
+            if (devnull >= 0) {
+                dup2(devnull, STDOUT_FILENO);
+                dup2(devnull, STDERR_FILENO);
+                close(devnull);
+            }
+            char sz[32];
+            snprintf(sz, sizeof(sz), "%ux%u", w, h);
+            execlp("ffmpeg", "ffmpeg",
+                   "-y", "-use_wallclock_as_timestamps", "1",
+                   "-f", "rawvideo", "-pix_fmt", "bgr0", "-s", sz, "-i", "-",
+                   "-f", "pulse", "-thread_queue_size", "64", "-i", "default",
+                   "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+                   "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k",
+                   "-shortest", "-movflags", "+faststart",
+                   full_path.c_str(), nullptr);
+            _exit(127);
+        }
+        close(pfd[0]);
+        signal(SIGPIPE, SIG_IGN);
+        pipe_fd = pfd[1];
+        pid = child;
+        rec_w = w;
+        rec_h = h;
+        start_time = time(nullptr);
+        stopping = false;
+        queue.clear();
+        active = true;
+        writer = std::thread([this]() {
+            while (true) {
+                std::vector<uint8_t> frm;
+                {
+                    std::unique_lock<std::mutex> lk(mtx);
+                    cv.wait(lk, [&]() { return stopping || !queue.empty(); });
+                    if (stopping && queue.empty()) break;
+                    frm = std::move(queue.front());
+                    queue.pop_front();
+                }
+                size_t off = 0;
+                while (off < frm.size() && pipe_fd >= 0) {
+                    ssize_t r = write(pipe_fd, frm.data() + off, frm.size() - off);
+                    if (r > 0) off += (size_t)r;
+                    else break;
+                }
+            }
+        });
+        return true;
+    }
+
+    void push_frame(const uint8_t *bgra, uint32_t w, uint32_t h) {
+        if (!active || w != rec_w || h != rec_h) return;
+        std::lock_guard<std::mutex> lk(mtx);
+        if (queue.size() < 4) {
+            queue.emplace_back(bgra, bgra + (size_t)w * h * 4);
+            cv.notify_one();
+        }
+    }
+
+    void stop() {
+        if (!active) return;
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            stopping = true;
+        }
+        cv.notify_all();
+        if (writer.joinable()) writer.join();
+        if (pipe_fd >= 0) { close(pipe_fd); pipe_fd = -1; }
+        if (pid > 0) {
+            waitpid(pid, nullptr, 0);
+            pid = -1;
+        }
+        active = false;
+    }
+};
+
 static void set_torch_led(bool on) {
     FILE *fp = fopen("/sys/class/leds/torch-light0/brightness", "w");
     if (fp) {
@@ -1286,6 +1407,8 @@ int main() {
     int ev_comp = 0;    // -4..+4 (step 0.5 EV)
     int awb_idx = 0;    // 0=Auto(1), 1=Day(5), 2=Cloud(6), 3=Fluo(3), 4=Tung(2)
     bool hd_mode = false; // false=640x480, true=1280x720
+    bool video_mode = false;
+    VideoRecorder vrec;
 
     double zoom_factor = 1.0;
     int focus_x = 0, focus_y = 0, focus_frames = 0;
@@ -1398,7 +1521,7 @@ int main() {
                     int sub_h = 54;
                     int bar_h = 220;
                     int bar_y = win_h - bar_h;
-                    int cy = bar_y + bar_h / 2;
+                    int cy = bar_y + bar_h / 2 + 12;
                     int cx_thumb = 130;
                     int cx_shutter = win_w / 2;
                     int cx_flip = win_w - 130;
@@ -1436,33 +1559,58 @@ int main() {
                         } else if (bx < 460) {
                             awb_idx = (awb_idx + 1) % 5;
                             apply_all_settings();
-                        } else {
+                        } else if (!vrec.active) {
                             hd_mode = !hd_mode;
                             cam.open(cur_cam, hd_mode ? 1280 : 640, hd_mode ? 720 : 480);
                             apply_all_settings();
                             toast_msg = hd_mode ? "Resolution: HD 720p" : "Resolution: VGA 480p";
                             toast_frames = 25;
                         }
+                    // Mode toggle pill (PHOTO | VIDEO) at top of bottom bar
+                    } else if (!vrec.active && by >= bar_y + 4 && by <= bar_y + 46 && bx >= win_w / 2 - 100 && bx <= win_w / 2 + 100) {
+                        video_mode = !video_mode;
+                        toast_msg = video_mode ? "Mode: Video" : "Mode: Photo";
+                        toast_frames = 20;
                     // Zoom pills just above bottom bar
                     } else if (by >= bar_y - 60 && by < bar_y) {
                         int z_x0 = win_w / 2 - 120;
                         if (bx >= z_x0 && bx < z_x0 + 80) zoom_factor = 1.0;
                         else if (bx >= z_x0 + 80 && bx < z_x0 + 160) zoom_factor = 2.0;
                         else if (bx >= z_x0 + 160 && bx < z_x0 + 240) zoom_factor = 4.0;
-                    } else if (std::hypot(bx - cx_thumb, by - cy) <= 55) {
+                    } else if (!vrec.active && std::hypot(bx - cx_thumb, by - cy) <= 55) {
                         gallery_files = list_photos();
                         if (!gallery_files.empty()) {
                             load_gallery_item(0);
                             viewing_photo = true;
                         }
                     } else if (std::hypot(bx - cx_shutter, by - cy) <= 72) {
-                        if (timer_sec > 0 && timer_rem == 0) {
+                        if (video_mode) {
+                            if (vrec.active) {
+                                std::string saved = vrec.short_name;
+                                vrec.stop();
+                                toast_msg = "Saved " + saved;
+                                toast_frames = 45;
+                            } else {
+                                uint32_t rw = cam.height, rh = cam.width;
+                                if (zoom_factor > 1.01) {
+                                    rw = (uint32_t)(rw / zoom_factor) & ~1u;
+                                    rh = (uint32_t)(rh / zoom_factor) & ~1u;
+                                }
+                                if (vrec.start(rw, rh)) {
+                                    toast_msg = "Recording Video...";
+                                    toast_frames = 25;
+                                } else {
+                                    toast_msg = "Video Record Failed";
+                                    toast_frames = 35;
+                                }
+                            }
+                        } else if (timer_sec > 0 && timer_rem == 0) {
                             timer_rem = timer_sec;
                             timer_last_tick = time(nullptr);
                         } else {
                             do_capture = true;
                         }
-                    } else if (std::hypot(bx - cx_flip, by - cy) <= 60) {
+                    } else if (!vrec.active && std::hypot(bx - cx_flip, by - cy) <= 60) {
                         do_flip = true;
                     } else if (cur_cam == 0 && by > top_h + sub_h && by < bar_y - 60 && !pinch.pinching) {
                         focus_x = bx;
@@ -1556,7 +1704,8 @@ int main() {
         if (do_flip) {
             if (flash_mode != 0) {
                 flash_mode = 0;
-                set_torch_led(false);
+                vrec.stop();
+    set_torch_led(false);
             }
             cur_cam = 1 - cur_cam;
             zoom_factor = 1.0;
@@ -1597,6 +1746,10 @@ int main() {
                 disp_ptr = zoomed_bgra.data();
             }
 
+            if (vrec.active) {
+                vrec.push_frame(disp_ptr, disp_w, disp_h);
+            }
+
             if (do_capture) {
                 if (cur_cam == 0 && flash_mode == 1) {
                     set_torch_led(true);
@@ -1611,7 +1764,8 @@ int main() {
                                    (size_t)disp_w * 4);
                         }
                     }
-                    set_torch_led(false);
+                    vrec.stop();
+    set_torch_led(false);
                 }
                 std::string short_name;
                 std::string full_path = make_photo_path(short_name);
@@ -1628,7 +1782,7 @@ int main() {
             }
 
             // Clear background only when UI bars need redraw
-            bool redraw_bars = ui_dirty || toast_frames > 0 || flash_frames > 0 || focus_frames > 0 || timer_rem > 0;
+            bool redraw_bars = ui_dirty || vrec.active || toast_frames > 0 || flash_frames > 0 || focus_frames > 0 || timer_rem > 0;
             if (redraw_bars) {
                 cairo_set_source_rgb(cr, 0.04, 0.04, 0.05);
                 cairo_paint(cr);
@@ -1793,13 +1947,42 @@ int main() {
                 toast_frames--;
             }
 
+            // Recording indicator badge
+            if (vrec.active) {
+                int sec = (int)(time(nullptr) - vrec.start_time);
+                char rbuf[32];
+                snprintf(rbuf, sizeof(rbuf), "REC %02d:%02d", sec / 60, sec % 60);
+                cairo_set_source_rgba(cr, 0.75, 0.1, 0.1, 0.9);
+                cairo_rectangle(cr, 18, top_h + sub_h + 14, 148, 36);
+                cairo_fill(cr);
+                cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+                cairo_set_font_size(cr, 18);
+                cairo_move_to(cr, 34, top_h + sub_h + 38);
+                cairo_show_text(cr, rbuf);
+            }
+
             // Bottom control bar
             int bar_y = win_h - bar_h;
             cairo_set_source_rgba(cr, 0.05, 0.05, 0.06, 0.95);
             cairo_rectangle(cr, 0, bar_y, win_w, bar_h);
             cairo_fill(cr);
 
-            int cy = bar_y + bar_h / 2;
+            // Mode toggle pill (PHOTO | VIDEO)
+            {
+                int mx = win_w / 2 - 90, my = bar_y + 8;
+                cairo_set_source_rgba(cr, 0.14, 0.14, 0.17, 0.95);
+                cairo_rectangle(cr, mx, my, 180, 30);
+                cairo_fill(cr);
+                cairo_set_font_size(cr, 15);
+                cairo_set_source_rgb(cr, !video_mode ? 1.0 : 0.55, !video_mode ? 0.85 : 0.55, !video_mode ? 0.2 : 0.6);
+                cairo_move_to(cr, mx + 18, my + 21);
+                cairo_show_text(cr, "PHOTO");
+                cairo_set_source_rgb(cr, video_mode ? 1.0 : 0.55, video_mode ? 0.25 : 0.55, video_mode ? 0.25 : 0.6);
+                cairo_move_to(cr, mx + 106, my + 21);
+                cairo_show_text(cr, "VIDEO");
+            }
+
+            int cy = bar_y + bar_h / 2 + 12;
 
             // Left: Thumbnail circle
             int cx_thumb = 130;
@@ -1825,15 +2008,26 @@ int main() {
             cairo_arc(cr, cx_thumb, cy, 44, 0, 2 * M_PI);
             cairo_stroke(cr);
 
-            // Center: Android-style Shutter button
+            // Center: Android-style Shutter / Video Record button
             int cx_shutter = win_w / 2;
             cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
             cairo_set_line_width(cr, 5.0);
-            cairo_arc(cr, cx_shutter, cy, 58, 0, 2 * M_PI);
+            cairo_arc(cr, cx_shutter, cy, 56, 0, 2 * M_PI);
             cairo_stroke(cr);
-            cairo_set_source_rgb(cr, flash_frames > 0 ? 0.7 : 0.96, flash_frames > 0 ? 0.7 : 0.96, flash_frames > 0 ? 0.7 : 0.98);
-            cairo_arc(cr, cx_shutter, cy, 48, 0, 2 * M_PI);
-            cairo_fill(cr);
+            if (video_mode) {
+                cairo_set_source_rgb(cr, 0.92, 0.16, 0.16);
+                if (vrec.active) {
+                    cairo_rectangle(cr, cx_shutter - 22, cy - 22, 44, 44);
+                    cairo_fill(cr);
+                } else {
+                    cairo_arc(cr, cx_shutter, cy, 46, 0, 2 * M_PI);
+                    cairo_fill(cr);
+                }
+            } else {
+                cairo_set_source_rgb(cr, flash_frames > 0 ? 0.7 : 0.96, flash_frames > 0 ? 0.7 : 0.96, flash_frames > 0 ? 0.7 : 0.98);
+                cairo_arc(cr, cx_shutter, cy, 46, 0, 2 * M_PI);
+                cairo_fill(cr);
+            }
 
             // Right: Switch Camera button
             int cx_flip = win_w - 130;
@@ -1856,6 +2050,7 @@ int main() {
         }
     }
 
+    vrec.stop();
     set_torch_led(false);
     pinch.close_ts();
     cam.close();
