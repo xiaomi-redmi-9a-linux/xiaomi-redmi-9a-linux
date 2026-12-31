@@ -457,11 +457,13 @@ int main(int argc, char **argv)
 
 	GtkCssProvider *css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css,
-		"window { background-color: #101318; color: #f0f3f7; }"
+		"window, dialog, messagedialog { background-color: #101318; color: #f0f3f7; }"
 		"button { background: #1d222b; color: #f0f3f7; border: 1px solid #303846; border-radius: 12px; padding: 12px 14px; font-size: 16px; box-shadow: none; }"
 		"button:active { background: #1a73e8; }"
 		".card { background: #181d26; border: 1px solid #2b3342; border-radius: 14px; padding: 14px; }"
 		"entry { background: #181d26; color: #ffffff; border: 1px solid #3a4457; border-radius: 10px; padding: 10px; font-size: 16px; }"
+		"checkbutton { color: #e8ecf2; font-size: 15px; }"
+		"checkbutton check { background: #1d222b; border: 1px solid #4a5568; min-width: 20px; min-height: 20px; }"
 		"label { color: #e8ecf2; font-size: 15px; }",
 		-1, NULL);
 	gtk_style_context_add_provider_for_screen(
