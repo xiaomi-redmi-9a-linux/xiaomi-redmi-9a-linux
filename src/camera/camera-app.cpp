@@ -25,7 +25,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
-#include <deque>
 #include <dlfcn.h>
 #include <mutex>
 #include <string>
@@ -364,6 +363,56 @@ static void cb_cfg_streams(void *, uint32_t *status, const hidl_vec<HalStream3_4
 
 static void cb_process_req(void *, uint32_t *, uint32_t *) {}
 
+static inline void hidl_call1(void *ret, void *a0, void *a1, void *fn) {
+    register void *r8 asm("x8") = ret;
+    register void *r0 asm("x0") = a0;
+    register void *r1 asm("x1") = a1;
+    register void *r16 asm("x16") = fn;
+    __asm__ __volatile__("blr x16"
+        : "+r"(r0), "+r"(r1), "+r"(r8), "+r"(r16)
+        :
+        : "x2", "x3", "x4", "x5", "x6", "x7",
+          "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x17", "x30", "memory", "cc");
+}
+
+static inline void hidl_call2(void *ret, void *a0, void *a1, void *a2, void *fn) {
+    register void *r8 asm("x8") = ret;
+    register void *r0 asm("x0") = a0;
+    register void *r1 asm("x1") = a1;
+    register void *r2 asm("x2") = a2;
+    register void *r16 asm("x16") = fn;
+    __asm__ __volatile__("blr x16"
+        : "+r"(r0), "+r"(r1), "+r"(r2), "+r"(r8), "+r"(r16)
+        :
+        : "x3", "x4", "x5", "x6", "x7",
+          "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x17", "x30", "memory", "cc");
+}
+
+static inline void hidl_call3(void *ret, void *a0, void *a1, void *a2, void *a3, void *fn) {
+    register void *r8 asm("x8") = ret;
+    register void *r0 asm("x0") = a0;
+    register void *r1 asm("x1") = a1;
+    register void *r2 asm("x2") = a2;
+    register void *r3 asm("x3") = a3;
+    register void *r16 asm("x16") = fn;
+    __asm__ __volatile__("blr x16"
+        : "+r"(r0), "+r"(r1), "+r"(r2), "+r"(r3), "+r"(r8), "+r"(r16)
+        :
+        : "x4", "x5", "x6", "x7",
+          "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x17", "x30", "memory", "cc");
+}
+
+static inline void hidl_call0(void *ret, void *a0, void *fn) {
+    register void *r8 asm("x8") = ret;
+    register void *r0 asm("x0") = a0;
+    register void *r16 asm("x16") = fn;
+    __asm__ __volatile__("blr x16"
+        : "+r"(r0), "+r"(r8), "+r"(r16)
+        :
+        : "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+          "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x17", "x30", "memory", "cc");
+}
+
 static bool init_hidl_globals() {
     void *hyb = dlopen("libhybris-common.so.1", RTLD_LAZY);
     if (!hyb) return false;
@@ -429,9 +478,7 @@ static bool init_hidl_globals() {
     static uint8_t sso_str[24] = {0};
     sso_str[0] = 20;
     memcpy(&sso_str[1], "internal/0", 11);
-    __asm__ __volatile__(
-        "mov x8, %0\n" "mov x0, %1\n" "mov x1, #0\n" "blr %2\n"
-        : : "r"(&g_prov), "r"(sso_str), "r"(g_getService) : "x0", "x1", "x8", "memory", "cc");
+    hidl_call1(&g_prov, sso_str, nullptr, g_getService);
     if (!g_prov) return false;
 
     hybris_gralloc_initialize(0);
@@ -518,29 +565,21 @@ struct CameraSession {
 
         init_fn(&fn1, vt1, (void *)cb_get_dev);
         ReturnBase ret{};
-        __asm__ __volatile__(
-            "mov x8, %0\n" "mov x0, %1\n" "mov x1, %2\n" "mov x2, %3\n" "blr %4\n"
-            : : "r"(&ret), "r"(g_prov), "r"(&cam_name), "r"(&fn1), "r"(g_getDevV3) : "x0", "x1", "x2", "x8", "memory", "cc");
+        hidl_call2(&ret, g_prov, &cam_name, &fn1, g_getDevV3);
         if (!g_dev) return false;
 
         void *cb_sp = &g_cb;
         init_fn(&fn2, vt2, (void *)cb_open);
         ReturnBase ret2{};
-        __asm__ __volatile__(
-            "mov x8, %0\n" "mov x0, %1\n" "mov x1, %2\n" "mov x2, %3\n" "blr %4\n"
-            : : "r"(&ret2), "r"(g_dev), "r"(&cb_sp), "r"(&fn2), "r"(g_devOpen) : "x0", "x1", "x2", "x8", "memory", "cc");
+        hidl_call2(&ret2, g_dev, &cb_sp, &fn2, g_devOpen);
         if (!g_session) return false;
 
         init_fn(&fn3, vt3, (void *)cb_default_req);
         ReturnBase ret3{};
-        __asm__ __volatile__(
-            "mov x8, %0\n" "mov x0, %1\n" "mov x1, #1\n" "mov x2, %2\n" "blr %3\n"
-            : : "r"(&ret3), "r"(g_session), "r"(&fn3), "r"(g_constructDefault) : "x0", "x1", "x2", "x8", "memory", "cc");
+        hidl_call2(&ret3, g_session, (void *)(uintptr_t)1, &fn3, g_constructDefault);
 
         struct ReturnSp { uint8_t base[0x28]; void *val; } sess35_ret{};
-        __asm__ __volatile__(
-            "mov x8, %0\n" "mov x0, %1\n" "mov x1, #0\n" "blr %2\n"
-            : : "r"(&sess35_ret), "r"(&g_session), "r"(g_castSess35) : "x0", "x1", "x8", "memory", "cc");
+        hidl_call1(&sess35_ret, &g_session, nullptr, g_castSess35);
         g_sess35 = sess35_ret.val;
         if (!g_sess35) { close(); return false; }
 
@@ -562,9 +601,7 @@ struct CameraSession {
 
         init_fn(&fn4, vt4, (void *)cb_cfg_streams);
         ReturnBase ret4{};
-        __asm__ __volatile__(
-            "mov x8, %0\n" "mov x0, %1\n" "mov x1, %2\n" "mov x2, %3\n" "blr %4\n"
-            : : "r"(&ret4), "r"(g_sess35), "r"(&cfg35), "r"(&fn4), "r"(g_configStreams35) : "x0", "x1", "x2", "x8", "memory", "cc");
+        hidl_call2(&ret4, g_sess35, &cfg35, &fn4, g_configStreams35);
         if (g_cfg_status != 0) { close(); return false; }
 
         for (int i = 0; i < kBufCount; i++) {
@@ -613,9 +650,7 @@ struct CameraSession {
         static FakeFunc fn5;
         init_fn(&fn5, vt5, (void *)cb_process_req);
         ReturnBase ret5{};
-        __asm__ __volatile__(
-            "mov x8, %0\n" "mov x0, %1\n" "mov x1, %2\n" "mov x2, %3\n" "mov x3, %4\n" "blr %5\n"
-            : : "r"(&ret5), "r"(g_session), "r"(&reqs), "r"(&caches), "r"(&fn5), "r"(g_processReq) : "x0", "x1", "x2", "x3", "x8", "memory", "cc");
+        hidl_call3(&ret5, g_session, &reqs, &caches, &fn5, g_processReq);
     }
 
     // Pipelined capture: submits next request before waiting/converting current frame
@@ -656,9 +691,7 @@ struct CameraSession {
         }
         if (g_session) {
             ReturnBase rc{};
-            __asm__ __volatile__(
-                "mov x8, %0\n" "mov x0, %1\n" "blr %2\n"
-                : : "r"(&rc), "r"(g_session), "r"(g_sessClose) : "x0", "x8", "memory", "cc");
+            hidl_call0(&rc, g_session, g_sessClose);
             g_session = nullptr;
             g_sess35 = nullptr;
             usleep(100000);
@@ -800,7 +833,7 @@ struct VideoRecorder {
     int pipe_fd = -1;
     std::mutex mtx;
     std::condition_variable cv;
-    std::deque<std::vector<uint8_t>> queue;
+    std::vector<std::vector<uint8_t>> queue;
     bool stopping = false;
     std::thread writer;
 
@@ -854,7 +887,7 @@ struct VideoRecorder {
                     cv.wait(lk, [&]() { return stopping || !queue.empty(); });
                     if (stopping && queue.empty()) break;
                     frm = std::move(queue.front());
-                    queue.pop_front();
+                    queue.erase(queue.begin());
                 }
                 size_t off = 0;
                 while (off < frm.size() && pipe_fd >= 0) {
