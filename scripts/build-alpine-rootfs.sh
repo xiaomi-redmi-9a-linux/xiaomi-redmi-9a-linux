@@ -9,6 +9,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 WORKSPACE_DIR="$(cd "$REPO_DIR/.." && pwd)"
 
+# Load declarative package list before sourcing gpu-common.sh (which sets a fallback default)
+PACKAGES_CONF="${PACKAGES_CONF:-$SCRIPT_DIR/packages.conf}"
+SERVICES_CONF="${SERVICES_CONF:-$SCRIPT_DIR/services.conf}"
+if [ -z "${GPU_ALPINE_PACKAGES:-}" ] && [ -f "$PACKAGES_CONF" ]; then
+    GPU_ALPINE_PACKAGES="$(grep -vE '^\s*(#|$)' "$PACKAGES_CONF" | tr '\n' ' ')"
+    export GPU_ALPINE_PACKAGES
+fi
+
 . "$SCRIPT_DIR/gpu-common.sh"
 
 # Configuration & Defaults
@@ -22,14 +30,6 @@ ALPINE_MIRROR="${ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine/${ALPINE_B
 ALPINE_TAR="alpine-minirootfs-${ALPINE_VERSION}-aarch64.tar.gz"
 DOWNLOAD_URL="${ALPINE_MIRROR}/${ALPINE_TAR}"
 CACHE_DIR="${CACHE_DIR:-/tmp/alpine_blossom_cache}"
-PACKAGES_CONF="${PACKAGES_CONF:-$SCRIPT_DIR/packages.conf}"
-SERVICES_CONF="${SERVICES_CONF:-$SCRIPT_DIR/services.conf}"
-
-# Load declarative package list from scripts/packages.conf unless overridden
-if [ -z "${GPU_ALPINE_PACKAGES:-}" ] && [ -f "$PACKAGES_CONF" ]; then
-    GPU_ALPINE_PACKAGES="$(grep -vE '^\s*(#|$)' "$PACKAGES_CONF" | tr '\n' ' ')"
-    export GPU_ALPINE_PACKAGES
-fi
 
 # Auto-fetch static apk binary for host architecture if apk is not installed
 ensure_host_apk() {
@@ -289,6 +289,22 @@ echo "[7/9] Provisioning Alpine packages..."
 ensure_host_apk
 gpu_provision_alpine_packages "$BUILD_DIR"
 
+# Ensure system users/groups normally created by apk .pre-install/--scripts
+# (cross-arch apk add --no-scripts skips them)
+ensure_sys_user() {
+    local name="$1" uid="$2"
+    if ! grep -q "^${name}:" "$BUILD_DIR/etc/group" 2>/dev/null; then
+        echo "${name}:x:${uid}:" >> "$BUILD_DIR/etc/group"
+    fi
+    if ! grep -q "^${name}:" "$BUILD_DIR/etc/passwd" 2>/dev/null; then
+        echo "${name}:x:${uid}:${uid}:${name}:/dev/null:/sbin/nologin" >> "$BUILD_DIR/etc/passwd"
+        echo "${name}:!:19000:0:99999:7:::" >> "$BUILD_DIR/etc/shadow"
+    fi
+}
+ensure_sys_user messagebus 101
+ensure_sys_user klogd 102
+ensure_sys_user sshd 22
+
 if [ -x "$BUILD_DIR/sbin/openrc" ] && [ ! -e "$BUILD_DIR/bin/openrc" ]; then
     mkdir -p "$BUILD_DIR/bin"
     ln -sf /sbin/openrc "$BUILD_DIR/bin/openrc"
@@ -300,12 +316,36 @@ if [ "${BUILD_GPU_BENCHMARK:-0}" = "1" ]; then
 fi
 
 # 8. Apply Companion Repository Overlay & Firmwares
-echo "[8/9] Applying repository overlay, firmwares, and GPU assets..."
+echo "[8/9] Applying repository overlay, firmwares, Android HALs, and GPU assets..."
+# Stage 32-bit Android 10 HAL binaries/libs (for hwservicemanager, servicemanager,
+# android-omx, camerahalserver, modem ccci_*/gsm0710muxd, gnss/mnld) before overlay/
+# so overlay shims (libmodem_prop_shim.so, libgnss_prop_shim.so) always win.
+STOCK_DUMP="${STOCK_DUMP_DIR:-$WORKSPACE_DIR/Redmi9A-Stock-Android-10}"
+if [ -d "$STOCK_DUMP" ]; then
+    echo "       Staging 32-bit Android 10 HALs from $STOCK_DUMP..."
+    mkdir -p "$BUILD_DIR/system/bin" "$BUILD_DIR/system/lib" "$BUILD_DIR/vendor/bin" "$BUILD_DIR/vendor/lib" "$BUILD_DIR/vendor/etc"
+    for bin in linker hwservicemanager servicemanager; do
+        [ -f "$STOCK_DUMP/system/system/bin/$bin" ] && cp -a "$STOCK_DUMP/system/system/bin/$bin" "$BUILD_DIR/system/bin/$bin"
+    done
+    [ -d "$STOCK_DUMP/system/system/lib" ] && cp -a "$STOCK_DUMP/system/system/lib/." "$BUILD_DIR/system/lib/"
+    [ -d "$STOCK_DUMP/vendor/bin" ] && cp -a "$STOCK_DUMP/vendor/bin/." "$BUILD_DIR/vendor/bin/"
+    [ -d "$STOCK_DUMP/vendor/lib" ] && cp -a "$STOCK_DUMP/vendor/lib/." "$BUILD_DIR/vendor/lib/"
+    [ -d "$STOCK_DUMP/vendor/etc" ] && cp -a "$STOCK_DUMP/vendor/etc/." "$BUILD_DIR/vendor/etc/"
+fi
+ANDROID16_DUMP="${ANDROID_DUMP_DIR:-$WORKSPACE_DIR/CR-Droid-Android16}"
+if [ -f "$ANDROID16_DUMP/system/system/bin/bootstrap/linker64" ]; then
+    mkdir -p "$BUILD_DIR/system/bin"
+    cp -a "$ANDROID16_DUMP/system/system/bin/bootstrap/linker64" "$BUILD_DIR/system/bin/linker64"
+fi
+
 if [ -d "$REPO_DIR/overlay" ]; then
     cp -av "$REPO_DIR/overlay/"* "$BUILD_DIR/"
 fi
 
 # Fix permissions
+find "$BUILD_DIR/etc/init.d" -type f -exec chmod 755 {} + 2>/dev/null || true
+find "$BUILD_DIR/system/bin" -type f -exec chmod 755 {} + 2>/dev/null || true
+find "$BUILD_DIR/vendor/bin" -type f -exec chmod 755 {} + 2>/dev/null || true
 find "$BUILD_DIR/usr/bin" -type f -name "sxmo_*" -exec chmod 755 {} + 2>/dev/null || true
 find "$BUILD_DIR/usr/local/bin" -type f -exec chmod 755 {} + 2>/dev/null || true
 find "$BUILD_DIR/etc/local.d" -type f -name "*.start" -exec chmod 755 {} + 2>/dev/null || true
@@ -323,6 +363,20 @@ fi
 
 write_network_config
 setup_openrc_runlevels
+
+# Ensure tinydm has a default session symlink if an X11/Wayland session is installed
+if [ ! -e "$BUILD_DIR/var/lib/tinydm/default-session.desktop" ]; then
+    for sess in \
+        /usr/share/xsessions/sxmo.desktop \
+        /usr/share/wayland-sessions/swmo.desktop \
+        /usr/share/wayland-sessions/sxmo.desktop; do
+        if [ -f "$BUILD_DIR$sess" ]; then
+            mkdir -p "$BUILD_DIR/var/lib/tinydm"
+            ln -sf "$sess" "$BUILD_DIR/var/lib/tinydm/default-session.desktop"
+            break
+        fi
+    done
+fi
 
 # Copy kernel firmwares if available
 FW_DIR="${FW_DIR:-${REPO_DIR}/../kernel_xiaomi_blossom_linux/firmware}"
