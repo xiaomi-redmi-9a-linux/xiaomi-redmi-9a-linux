@@ -26,8 +26,8 @@ Boots directly from an external MicroSD card via native Android fastboot. **Inte
 | **Music Player** | ✅ Working | Amberol touch music player (`amberol`), MPRIS lockscreen media controls (`playerctl`), PipeWire S16LE |
 | **FM Radio** | ✅ Working | Built-in MT6631 FM receiver, loudspeaker & headphone routing, native Rust GTK3 touch GUI (`fm_radio_gui`), seek/scan |
 | **Sensors** | ✅ Working | Native Rust proxy (`mtk-sensor-proxy`), FreeDesktop `net.hadess.SensorProxy`, Accelerometer (orientation/tilt), Ambient Light (lux), Proximity (near/far) |
-| **Wi-Fi & Networking** | ✅ Working | MediaTek WMT SDIO Wi-Fi (`wlan0`), concurrent SoftAP Hotspot (`ap0` via `wifi-hotspot`), Wi-Fi Direct (`p2p0`), live signal bars (`nmcli` bridge), static IP (`192.168.1.50`) |
-| **Bluetooth** | ✅ Working | Bluetooth 5.0 (MT6631), native Rust bridge (`mtk-bt-bridge` with H4 framing), BlueZ 5.86, PipeWire A2DP/HFP (`pipewire-spa-bluez`) |
+| **Wi-Fi & Networking** | ✅ Working | MediaTek WMT SDIO Wi-Fi (`wlan0`), Android-style `wifi-manager` & `hotspot-manager` GUIs, per-SSID smart static IP (`wifi-static.conf` + DHCP fallback), concurrent SoftAP Hotspot (`ap0`), Wi-Fi Direct (`p2p0`), live signal bars |
+| **Bluetooth** | ✅ Working | Bluetooth 5.0 (MT6631), native Rust bridge (`mtk-bt-bridge` with H4 framing), BlueZ 5.86, `bluetooth-manager` GUI, PipeWire A2DP/HFP (`pipewire-spa-bluez`) |
 | **Cellular Modem** | ✅ Working | MT6765 `MD1` LTE (`ccci_fsd`/`rpcd`/`mdinit` + `gsm0710muxd`), `mtk-mm-bridge` (`org.freedesktop.ModemManager1` D-Bus bridge for `mmcli`/Sxmo calls, SMS, Dual-SIM `sim1`/`sim2`, & `ccmni0` data), `modem-at` CLI, Sxmo Config RF toggle (`AT+CFUN=1/0`) |
 | **Battery & Charging** | ✅ Working | True OCV fuelgauge, monotonic rate limiting, status bar glyph (`󰂉`) & percentage |
 | **USB Networking & Storage** | ✅ Working | USB RNDIS Ethernet (`rndis0` @ `172.16.42.1` + `dnsmasq`), MTP File Transfer (`umtprd` + FunctionFS), USB OTG Host Mode, ACM console, Sxmo Config toggles |

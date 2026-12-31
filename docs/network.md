@@ -171,3 +171,11 @@ Provides simultaneous phone + PC access to `/home/user` (`"Internal Storage"`) o
   - Reuses `/sys/kernel/config/usb_gadget/native-linux` (MediaTek's `configfs` only allows one gadget directory) and creates `functions/ffs.mtp` before checking/mounting `functionfs` at `/dev/ffs-mtp`.
   - Automatically stops `usb-tether` when enabled; toggling MTP off via Sxmo re-enables `usb-tether`.
   - `usb-mtp status` checks the `configs/c.1/ffs.mtp` symlink and non-empty `UDC` (compatible with `/proc` `hidepid=2` for non-root Sxmo menus).
+
+---
+
+## Smart Per-SSID Static IP & Wi-Fi / Hotspot GUIs
+
+- **Per-SSID Static IP ([wpa_cli.sh](../overlay/etc/wpa_supplicant/wpa_cli.sh)):** On `CONNECTED`, queries the active SSID via `wpa_cli -i wlan0 status` and checks [`/etc/network/wifi-static.conf`](../overlay/etc/network/wifi-static.conf) (`<SSID> <IP/CIDR> <GATEWAY> [DNS]`). Matching SSIDs get the configured static IP; all other Wi-Fi networks fall back to `udhcpc` DHCP. On `DISCONNECTED`, `wlan0` is flushed cleanly.
+- **Wi-Fi Manager UI ([wifi-manager.c](../src/wireless/wifi-manager.c)):** Android-style GTK3 app (`/usr/local/bin/wifi-manager`, Sxmo Apps → **Wi-Fi**) for scanning, connecting/forgetting networks, and configuring per-SSID static IPs via [`wifi-static-ctl`](../overlay/usr/local/bin/wifi-static-ctl) and [`61-wifi-manager.conf`](../overlay/etc/doas.d/61-wifi-manager.conf).
+- **Wi-Fi Hotspot & UI ([wifi-hotspot](../overlay/usr/local/bin/wifi-hotspot), [hotspot-manager.c](../src/wireless/hotspot-manager.c)):** Concurrent SoftAP on `ap0` (`hostapd` + `dnsmasq` + `iptables-legacy` NAT, without disconnecting `wlan0`) with an Android-style GTK3 settings app (`/usr/local/bin/hotspot-manager`, Sxmo Apps → **Wi-Fi Hotspot**) and [`wifi-hotspot-ctl`](../overlay/usr/local/bin/wifi-hotspot-ctl).

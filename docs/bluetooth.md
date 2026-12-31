@@ -138,3 +138,4 @@ bluetoothctl devices
 * **PipeWire SPA Plugin:** `pipewire-spa-bluez` (`/usr/lib/spa-0.2/bluez5/libspa-bluez5.so` + SBC/AAC/aptX/LDAC/Opus/LC3/mSBC/CVSD codecs).
 * **WirePlumber Configuration:** [`51-bluez-audio.conf`](../overlay/etc/wireplumber/wireplumber.conf.d/51-bluez-audio.conf) enables `bluez5.enable-sbc-xq`, `bluez5.enable-msbc`, `bluez5.enable-hw-volume`, `bluez5.hfphsp-backend = "native"`, and `a2dp_sink`, `a2dp_source`, `hfp_hf`, `hfp_ag` roles.
 * **Verified BlueZ Endpoints:** `bluetoothctl show` confirms `Audio Sink` (`0000110b`), `Audio Source` (`0000110a`), `Handsfree Audio Gateway` (`0000111f`), `Handsfree` (`0000111e`), and `A/V Remote Control` (`0000110c` / `0000110e`) are registered.
+* **Bluetooth Manager UI:** [`bluetooth-manager.c`](../src/wireless/bluetooth-manager.c) → `/usr/local/bin/bluetooth-manager` (Sxmo Apps → **Bluetooth**) provides an Android-style GTK3 UI for toggling power, scanning, pairing, connecting, and forgetting devices.
