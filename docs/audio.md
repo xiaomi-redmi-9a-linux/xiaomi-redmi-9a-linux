@@ -118,13 +118,13 @@ The Redmi 9A features an onboard MediaTek MT6631 FM receiver module (`/dev/fm`) 
 The native C daemon [`src/audio/mtk_fm.c`](../src/audio/mtk_fm.c) runs at `/usr/local/bin/mtk_fm`:
 * **Device Control:** Controls `/dev/fm` using MediaTek ioctls (`FM_IOCTL_POWERUP`, `FM_IOCTL_POWERDOWN`, `FM_IOCTL_TUNE`, `FM_IOCTL_GETRSSI`).
 * **ALSA Stream Capture:** Opens PCM device 21 (`/dev/snd/pcmC1D21p`) via `tinyalsa` to route FM audio into the AFE interconnect.
-* **MT6357 Codec Transitions:**
-  - **Speaker Route:** `numid=5` (`Headset_Speaker_Amp_Switch`) must be set to `0` (enabling the Lineout buffer circuit in kernel lines 1000 & 3778). `numid=4` (`Speaker_Amp_Switch`) is toggled `0 -> 1` to configure `AUDDEC_ANA_CON4` connecting DAC to LOL MUX, and `numid=12` is asserted to pulse the external loudspeaker amplifier. Lineout PGAL/R gain is set to `4Db`.
-  - **Headphone Route:** Speaker amplifiers are shut off, and `Audio_Amp_L/R` (numid 1, 2) are enabled with Headset PGAL/R gain set to `4Db`.
-  - **Antenna Keepalive:** `numid=21` (`Headset_Speaker_Amp_Switch` antenna path) remains asserted so the 3.5mm headphone cable functions as the FM antenna even when routing audio to the loudspeaker.
-* **Seek & Scan:** Implements a fast 200 kHz step-and-sample seek loop and full sweep routine across 87.5–108.0 MHz with a `-88 dBm` RSSI lock threshold.
-* **Socket IPC:** Listens on `/run/mtk_fm.sock` supporting `STATUS`, `START <freq>`, `TUNE <freq>`, `SEEK <UP|DOWN>`, `SCAN`, `ROUTE <headphone|speaker>`, `VOL <0-100>`, and `STOP`.
-* **Signal Safety:** Ignores `SIGPIPE` and uses `MSG_NOSIGNAL` on client disconnects to prevent daemon interruption.
+* **MT6357 Codec & In-Process `tinyalsa` Mixer:** Uses `mixer_open(1)` directly (no `system("amixer ...")` subshell spawns) for `Audio FM I2S Volume`, `Headphone Plugged In`, and speaker/headphone muxes/PGAs:
+  - **Speaker Route:** `Headset_Speaker_Amp_Switch` (`Off`), `Speaker_Amp_Switch` toggled `Off -> On`, `Ext_Speaker_Amp_Switch` (`On`), Lineout PGAL/R gain `4Db`.
+  - **Headphone Route:** Speaker amplifiers off, `Audio_Amp_L/R_Switch` (`On`), Headset PGAL/R gain `4Db`.
+  - **Antenna Keepalive:** `Headphone Plugged In` remains `On` so the 3.5mm headphone cable functions as the FM antenna even when routing audio to the loudspeaker.
+* **Seek & Scan:** Implements a muted 100 kHz step-and-sample seek loop and full sweep routine across 87.5–108.0 MHz with a `-88 dBm` RSSI lock threshold.
+* **Socket IPC & `doas`:** Listens on `/run/mtk_fm.sock` supporting `STATUS`, `START <freq>`, `TUNE <freq>`, `SEEK <UP|DOWN>`, `SCAN`, `ROUTE <headphone|speaker>`, `VOL <0-100>`, and `STOP`; [`59-fm-radio.conf`](../overlay/etc/doas.d/59-fm-radio.conf) permits `user` to launch `doas /usr/local/bin/mtk_fm --daemon` from `fm_radio_gui`.
+* **Signal Safety:** Ignores `SIGPIPE` and `SIGCHLD` (preventing statusbar fork zombies) and uses `MSG_NOSIGNAL` on client disconnects.
 
 ### 2. Touchscreen Frontend (`fm_radio_gui`)
 A high-performance, touch-optimized native GTK3 application written in Rust ([`src/audio/fm_radio_gui/`](../src/audio/fm_radio_gui/)), installed at `/usr/local/bin/fm_radio_gui` (with `/usr/local/bin/fm_radio_gui.py` maintained as a backwards-compatibility symlink):

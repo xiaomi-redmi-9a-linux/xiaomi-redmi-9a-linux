@@ -73,6 +73,7 @@ MT6631 firmware rejects this command with `Unknown HCI Command` (`0x01`), which 
 `mtk-bt-bridge` implements two transparent hardware fixes:
 1. **Extended Features Masking:** When MT6631 returns Page 2 Extended Features, bit 2 is masked off (`features[0] &= ~0x04`). The Linux kernel cleanly skips `HCI_OP_READ_SYNC_TRAIN_PARAMS`.
 2. **Fallback Trap:** If `0x0c77` is ever requested, the bridge synthesizes an immediate valid `HCI_EV_CMD_COMPLETE` response.
+3. **HCI H4 Packet Framing (`stp_rx_buf`):** `/dev/stpbt` can coalesce multiple HCI H4 packets into a single `read()` while `/dev/vhci` requires one complete H4 frame per `write()`. `mtk-bt-bridge` buffers incoming STP bytes and splits/reassembles individual H4 packets (`h4_packet_len()`), preventing `Frame is too long` drops and ACL/pairing `tx timeout` stalls.
 
 ---
 
