@@ -1,0 +1,10 @@
+#!/bin/sh
+mkdir -p /dev/binderfs
+if ! mountpoint -q /dev/binderfs; then
+    mount -t binder binder /dev/binderfs
+fi
+ln -sf /dev/binderfs/binder /dev/binder
+ln -sf /dev/binderfs/hwbinder /dev/hwbinder
+ln -sf /dev/binderfs/vndbinder /dev/vndbinder
+chmod 666 /dev/binderfs/* /dev/binder /dev/hwbinder /dev/vndbinder 2>/dev/null || true
+chmod 666 /dev/Vcodec* /dev/ion 2>/dev/null || true
