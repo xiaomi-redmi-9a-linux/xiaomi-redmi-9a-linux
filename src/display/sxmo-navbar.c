@@ -150,17 +150,21 @@ static void trigger_button(int btn)
 	switch (btn) {
 	case BTN_BACK:
 		run_cmd_async(
-			"if pgrep -x bemenu >/dev/null 2>&1; then "
-			"pkill -x bemenu; "
+			"if pgrep -x wofi >/dev/null 2>&1; then "
+			"pkill -x wofi; swaymsg mode default >/dev/null 2>&1; "
+			"elif pgrep -x bemenu >/dev/null 2>&1; then "
+			"pkill -x bemenu; swaymsg mode default >/dev/null 2>&1; "
 			"else swaymsg kill >/dev/null 2>&1; fi"
 		);
 		break;
 	case BTN_HOME: {
 		char cmd[1024];
 		snprintf(cmd, sizeof(cmd),
-			 "if pgrep -x bemenu >/dev/null 2>&1; then "
-			 "pkill -x bemenu; "
-			 "else SXMO_BEMENU_PORTRAIT_LINES=10 BEMENU_OPTS=\"%s\" SXMO_WM=\"${SXMO_WM:-sway}\" sxmo_appmenu.sh >/dev/null 2>&1; fi",
+			 "if pgrep -x wofi >/dev/null 2>&1; then "
+			 "pkill -x wofi; swaymsg mode default >/dev/null 2>&1; "
+			 "elif pgrep -x bemenu >/dev/null 2>&1; then "
+			 "pkill -x bemenu; swaymsg mode default >/dev/null 2>&1; "
+			 "else SXMO_MENU=\"${SXMO_MENU:-wofi}\" SXMO_BEMENU_PORTRAIT_LINES=10 BEMENU_OPTS=\"%s\" SXMO_WM=\"${SXMO_WM:-sway}\" sxmo_appmenu.sh >/dev/null 2>&1; fi",
 			 default_bemenu_opts);
 		run_cmd_async(cmd);
 		break;
@@ -168,9 +172,11 @@ static void trigger_button(int btn)
 	case BTN_RECENTS: {
 		char cmd[1024];
 		snprintf(cmd, sizeof(cmd),
-			 "if pgrep -x bemenu >/dev/null 2>&1; then "
-			 "pkill -x bemenu; "
-			 "else SXMO_BEMENU_PORTRAIT_LINES=10 BEMENU_OPTS=\"%s\" SXMO_WM=\"${SXMO_WM:-sway}\" sxmo_appmenu.sh applications >/dev/null 2>&1; fi",
+			 "if pgrep -x wofi >/dev/null 2>&1; then "
+			 "pkill -x wofi; swaymsg mode default >/dev/null 2>&1; "
+			 "elif pgrep -x bemenu >/dev/null 2>&1; then "
+			 "pkill -x bemenu; swaymsg mode default >/dev/null 2>&1; "
+			 "else SXMO_MENU=\"${SXMO_MENU:-wofi}\" SXMO_BEMENU_PORTRAIT_LINES=10 BEMENU_OPTS=\"%s\" SXMO_WM=\"${SXMO_WM:-sway}\" sxmo_appmenu.sh applications >/dev/null 2>&1; fi",
 			 default_bemenu_opts);
 		run_cmd_async(cmd);
 		break;
