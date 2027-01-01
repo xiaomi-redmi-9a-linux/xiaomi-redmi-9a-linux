@@ -17,7 +17,7 @@ MediaTek's display engine responds to standard `FBIOBLANK` ioctls:
 
 Under Sway (`vkms`), Wayland DPMS does not blank `/dev/fb0`, and Sway 1.12 requires `output '*' power on` on wake to re-enable touch input:
 * [`overlay/usr/bin/blossom_power_profile.sh`](../overlay/usr/bin/blossom_power_profile.sh) writes `4` to `/sys/class/graphics/fb0/blank` on `screenoff` (powering down the DSI panel, PWM backlight, and `NVT-ts`) and `0` on `unlock` (also restoring the `900 MHz` CPU `scaling_min_freq` floor set at boot by [`overlay/etc/local.d/cpu_boost.start`](../overlay/etc/local.d/cpu_boost.start)).
-* [`overlay/home/user/.config/sxmo/hooks/sxmo_hook_unlock.sh`](../overlay/home/user/.config/sxmo/hooks/sxmo_hook_unlock.sh) runs `swaymsg output '*' power on` alongside `sxmo_wm.sh display on` so touch resumes reliably.
+* [`overlay/home/user/.config/sxmo/hooks/sxmo_hook_unlock.sh`](../overlay/home/user/.config/sxmo/hooks/sxmo_hook_unlock.sh) runs `doas /usr/bin/blossom_power_profile.sh unlock` synchronously before `sxmo_wm.sh display on` so `/sys/class/graphics/fb0/blank` (`0`) and `NVT-ts` firmware/IRQ resume complete before Sway commits the output.
 * [`overlay/etc/elogind/logind.conf.d/10-sxmo-power.conf`](../overlay/etc/elogind/logind.conf.d/10-sxmo-power.conf) sets `HandlePowerKey=ignore` (and suspend/hibernate keys) so `elogind` does not power off the phone on power-button press.
 * [`overlay/home/user/.config/sxmo/hooks/sxmo_hook_battery.sh`](../overlay/home/user/.config/sxmo/hooks/sxmo_hook_battery.sh) reads `/sys/class/power_supply/<name>/status` directly so Sxmo displays charging accurately even when MT6357 reports negative `current_now`.
 
@@ -105,3 +105,12 @@ With this fix, `upowerd` and `polkitd` activate cleanly on demand.
 * **Battery Monitor Daemon:** `sxmo_battery_monitor` runs under `superd` executing `upower -m`, streaming kernel power supply uevents into `sxmo_hook_battery.sh`.
 * **Percentage Configuration:** In [`overlay/etc/environment`](../overlay/etc/environment) and [`overlay/usr/share/sxmo/default_hooks/sxmo_hook_statusbar.sh`](../overlay/usr/share/sxmo/default_hooks/sxmo_hook_statusbar.sh), `SXMO_BAR_SHOW_BAT_PER=1` is enabled by default.
 * **Status Bar Output:** Sxmo renders both the dynamic charging/discharging glyph and current percentage (e.g. `󰂉 66%`). Periodic statusbar refreshes ensure accurate display across suspend and unlock transitions.
+
+---
+
+## Reboot to Fastboot / Recovery (`reboot-mode`)
+
+The kernel enables `CONFIG_SYSCON_REBOOT_MODE=y` (`10007000.toprgu:reboot-mode` in `mt6765.dts` with `mode-bootloader` and `mode-recovery`), while BusyBox `/sbin/reboot` only issues `RB_AUTOBOOT` without a reason string:
+* [`src/system/reboot-mode.c`](../src/system/reboot-mode.c) (`/usr/local/bin/reboot-mode`) maps `fastboot` -> `bootloader`, syncs filesystems, and invokes `syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_RESTART2, arg)`.
+* [`overlay/usr/local/sbin/reboot`](../overlay/usr/local/sbin/reboot) intercepts `reboot fastboot`, `reboot bootloader`, `reboot recovery`, and `reboot charger` (passing all other invocations to `/sbin/reboot`).
+* [`overlay/etc/doas.d/62-reboot-mode.conf`](../overlay/etc/doas.d/62-reboot-mode.conf) and [`overlay/usr/share/sxmo/default_hooks/sxmo_hook_contextmenu.sh`](../overlay/usr/share/sxmo/default_hooks/sxmo_hook_contextmenu.sh) expose **Reboot Fastboot** and **Reboot Recovery** in Sxmo's Power menu.
