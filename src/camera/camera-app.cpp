@@ -681,11 +681,11 @@ struct CameraSession {
 
     bool lock_and_convert_bgra(int idx, std::vector<uint8_t> &bgra_out) {
         if (idx < 0 || idx >= kBufCount || !handles[idx]) return false;
-        void *vaddr = nullptr;
-        if (hybris_gralloc_lock(handles[idx], 3, 0, 0, (int)width, (int)height, &vaddr) != 0 || !vaddr) {
+        void *vaddr_buf[8] = {nullptr};
+        if (hybris_gralloc_lock(handles[idx], 3, 0, 0, (int)width, (int)height, vaddr_buf) != 0 || !vaddr_buf[0]) {
             return false;
         }
-        const uint8_t *p = (const uint8_t *)vaddr;
+        const uint8_t *p = (const uint8_t *)vaddr_buf[0];
         bgra_out.resize((size_t)height * width * 4);
         convert_nv21_to_bgra(p, stride, width, height, cam_idx, bgra_out.data());
         hybris_gralloc_unlock(handles[idx]);
