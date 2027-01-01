@@ -34,8 +34,14 @@ case "$1" in
 
         # 6. Pause desktop conky clock while display is off
         pkill -STOP -x conky 2>/dev/null || true
+
+        # 7. Power down MediaTek DSI panel & PWM backlight (vkms DPMS does not blank fb0)
+        [ -w /sys/class/graphics/fb0/blank ] && echo 4 > /sys/class/graphics/fb0/blank 2>/dev/null || true
         ;;
     unlock|performance|normal)
+        # 0. Unblank MediaTek DSI panel & PWM backlight immediately
+        [ -w /sys/class/graphics/fb0/blank ] && echo 0 > /sys/class/graphics/fb0/blank 2>/dev/null || true
+
         # 1. Bring all 8 cores back online
         for c in 0 1 2 3 5 6 7; do
             [ -w "/sys/devices/system/cpu/cpu$c/online" ] && echo 1 > "/sys/devices/system/cpu/cpu$c/online" 2>/dev/null
