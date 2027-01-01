@@ -19,7 +19,7 @@ Boots directly from an external MicroSD card via native Android fastboot. **Inte
 | **Backlight Control** | ✅ Working | PWM brightness (`/sys/class/leds/lcd-backlight/brightness`) |
 | **Hardware Keys** | ✅ Working | PMIC Power button + Volume Up/Down with Bonsai debounce |
 | **Audio (Speaker, Jack & Mic)**| ✅ Working | Built-in speaker, 3.5mm jack & headset mic auto-detection (`sxmo_jackmon`), built-in mic (`ADC1`/`IN_ADC1`), PipeWire `alsa_input.mtk-mic` |
-| **Camera (Rear & Front)** | ✅ Working | Rear 13MP (`hynix_hi1337_i`) & Front 5MP (`gc_gc5035_i`) via MTK Camera3 HIDL, live Wayland viewfinder, PNG capture & H.264/AAC MP4 video recording (`camera-app`), Gallery photo/video viewer (`gallery-app`) |
+| **Camera (Rear & Front)** | ✅ Working | Rear 13MP (`hynix_hi1337_i`) & Front 5MP (`gc_gc5035_i`) via MTK Camera3 HIDL, zero-copy Wayland EGL viewfinder (`EGL_NATIVE_BUFFER_ANDROID` + `GL_TEXTURE_EXTERNAL_OES`), tap-to-focus (`CN3927AF`), PNG capture & H.264/AAC MP4 video recording (`camera-app`), Gallery photo/video viewer (`gallery-app`) |
 | **Flashlight / Torch** | ✅ Working | Rear `torch-light0` LED (`sy7803`), non-root `video` permissions, Sxmo Context Menu toggle (`sxmo_flashtoggle.sh`) |
 | **GPS / GNSS & Navigation** | ✅ Working | MT6765 `mnld` + GNSS HIDL 2.0 (`0x6765`), `gnss-bridge` (`/dev/ttyGNSS`), `gpsd`, Sxmo Config toggle, touch OSM + OSRM navigation (`nav-app`) |
 | **Haptics / Vibrator** | ✅ Working | MT6357 `regulator_vibrator` (`/sys/class/leds/vibrator`), non-root udev permissions, Sxmo `sxmo_vibrate` integration |
@@ -41,6 +41,8 @@ Boots directly from an external MicroSD card via native Android fastboot. **Inte
 
 * **Kernel Source:** [`kernel_xiaomi_blossom_linux`](https://github.com/xiaomi-redmi-9a-linux/kernel_xiaomi_blossom_linux.git) (branch `main`)
 * **Userspace & Installer:** [`xiaomi-redmi-9a-linux`](https://github.com/xiaomi-redmi-9a-linux/xiaomi-redmi-9a-linux.git) (this repository)
+* **Wayland/GPU `libhybris`:** [`libhybris`](https://github.com/xiaomi-redmi-9a-linux/libhybris.git) (branch `main`)
+* **MediaTek HIDL OMX / GStreamer:** [`gst-droid`](https://github.com/xiaomi-redmi-9a-linux/gst-droid.git) (branch `master`)
 
 ---
 
