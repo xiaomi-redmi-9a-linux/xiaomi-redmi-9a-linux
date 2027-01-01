@@ -66,7 +66,7 @@ ensure_host_apk() {
 
 SRC_ROOT="${BASE_ROOT:-}"
 
-BUILD_DIR="/tmp/blossom_rootfs_build_$$"
+BUILD_DIR="${BUILD_DIR:-${OUT_DIR}/.blossom_rootfs_build_$$}"
 cleanup() {
     if [ -d "$BUILD_DIR" ]; then
         rm -rf "$BUILD_DIR"
