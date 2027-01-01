@@ -9,11 +9,10 @@
 # shellcheck source=scripts/core/sxmo_common.sh
 . sxmo_common.sh
 
-# Immediately restore all 8 CPU cores and schedutil governor for snappy performance
-doas /usr/bin/blossom_power_profile.sh unlock &
+# Immediately restore all 8 CPU cores, schedutil governor, and unblank fb0/NVT-ts before Sway display on
+doas /usr/bin/blossom_power_profile.sh unlock
 
 sxmo_wm.sh display on
-[ "$SXMO_WM" = "sway" ] && swaymsg output '*' power on >/dev/null 2>&1 || true
 sxmo_wm.sh inputevent touchscreen on
 
 # Resume X11 background widgets/clipboard sync paused on screenoff
