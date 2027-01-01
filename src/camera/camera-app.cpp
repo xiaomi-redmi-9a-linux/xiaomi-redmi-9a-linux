@@ -212,6 +212,8 @@ static int (*g_append_meta)(void *, const void *) = nullptr;
 static size_t (*g_get_meta_size)(const void *) = nullptr;
 static size_t (*g_get_meta_entry_count)(const void *) = nullptr;
 static size_t (*g_get_meta_data_count)(const void *) = nullptr;
+static void (*g_free_meta)(void *) = nullptr;
+static std::atomic<int> g_af_state{-1};
 
 static std::atomic<int> g_got_notify{0};
 static std::atomic<int> g_got_result{0};
@@ -311,7 +313,7 @@ static void set_meta_arr(uint32_t tag, const void *data, size_t count, size_t el
             g_settings_buf = new uint8_t[nsz];
             memcpy(g_settings_buf, nb, nsz);
             g_settings_len = (uint32_t)nsz;
-            free(nb);
+            if (g_free_meta) g_free_meta(nb);
         }
     }
 }
@@ -438,6 +440,7 @@ static bool init_hidl_globals() {
         g_get_meta_size = (size_t (*)(const void *))android_dlsym(meta_mod, "get_camera_metadata_size");
         g_get_meta_entry_count = (size_t (*)(const void *))android_dlsym(meta_mod, "get_camera_metadata_entry_count");
         g_get_meta_data_count = (size_t (*)(const void *))android_dlsym(meta_mod, "get_camera_metadata_data_count");
+        g_free_meta = (void (*)(void *))android_dlsym(meta_mod, "free_camera_metadata");
     }
     void *hidl_mod = android_dlopen("/system/lib64/libhidlbase.so", RTLD_NOW);
     void *prov_mod = android_dlopen("/vendor/lib64/android.hardware.camera.provider@2.4.so", RTLD_NOW);
@@ -1756,6 +1759,7 @@ int main() {
     double zoom_factor = 1.0;
     int focus_x = 0, focus_y = 0, focus_frames = 0;
     int af_trigger_pending = 0;
+    int af_relock_frames = 0;
     int photo_count = 0;
     std::string toast_msg;
     int toast_frames = 0;
@@ -1904,6 +1908,7 @@ int main() {
                             apply_all_settings();
                         } else if (!vrec.active) {
                             hd_mode = !hd_mode;
+                            ui.invalidate_cam_images();
                             cam.open(cur_cam, hd_mode ? 1280 : 640, hd_mode ? 720 : 480);
                             apply_all_settings();
                             toast_msg = hd_mode ? "Resolution: HD 720p" : "Resolution: VGA 480p";
@@ -2060,12 +2065,26 @@ int main() {
         }
 
         if (af_trigger_pending == 1) {
-            set_meta_u8(0x10007, 4); // CONTINUOUS_PICTURE
+            set_meta_u8(0x10007, 1); // AF_MODE_AUTO for active tap-to-focus scan
             set_meta_u8(0x10009, 1); // AF_TRIGGER_START
             af_trigger_pending = 2;
+            af_relock_frames = 90;
         } else if (af_trigger_pending == 2) {
             set_meta_u8(0x10009, 0); // AF_TRIGGER_IDLE
             af_trigger_pending = 0;
+        } else if (af_trigger_pending == 3) {
+            set_meta_u8(0x10009, 0); // AF_TRIGGER_IDLE
+            af_trigger_pending = 0;
+        } else if (af_relock_frames > 0) {
+            af_relock_frames--;
+            if (af_relock_frames == 0 && cur_cam == 0) {
+                int32_t reset_reg[5] = {0, 0, 0, 0, 0};
+                set_meta_i32_5(0x10008, reset_reg); // reset AF_REGIONS
+                set_meta_i32_5(0x10004, reset_reg); // reset AE_REGIONS
+                set_meta_u8(0x10009, 2); // AF_TRIGGER_CANCEL
+                set_meta_u8(0x10007, 4); // resume CONTINUOUS_PICTURE
+                af_trigger_pending = 3;
+            }
         }
 
         int slot_idx = cam.active ? cam.wait_frame_index() : -1;
