@@ -441,6 +441,10 @@ fakeroot sh -c '
     for suid_bin in "$1/bin/bbsuid" "$1/usr/bin/doas" "$1/usr/bin/sudo" "$1/usr/local/bin/mtk_fm"; do
         [ -f "$suid_bin" ] && chmod 4755 "$suid_bin"
     done
+    if [ -f "$1/usr/libexec/dbus-daemon-launch-helper" ]; then
+        chown 0:101 "$1/usr/libexec/dbus-daemon-launch-helper"
+        chmod 4750 "$1/usr/libexec/dbus-daemon-launch-helper"
+    fi
     mkfs.ext4 -O ^orphan_file -F -L "$2" -d "$1" "$3"
 ' -- "$BUILD_DIR" "$IMAGE_LABEL" "$IMAGE"
 chmod 0666 "$IMAGE"
