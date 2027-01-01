@@ -19,6 +19,7 @@ case "$1" in
         [ -w /sys/devices/system/cpu/cpu4/online ] && echo 1 > /sys/devices/system/cpu/cpu4/online
         
         # 2. Set powersave governor on cpu4 (drops to 400 MHz minimum clock)
+        [ -w /sys/devices/system/cpu/cpu4/cpufreq/scaling_min_freq ] && echo 400000 > /sys/devices/system/cpu/cpu4/cpufreq/scaling_min_freq 2>/dev/null || true
         [ -w /sys/devices/system/cpu/cpu4/cpufreq/scaling_governor ] && echo powersave > /sys/devices/system/cpu/cpu4/cpufreq/scaling_governor
         
         # 3. Power down all performance cores (0-3) and remaining efficiency cores (5-7)
@@ -47,7 +48,10 @@ case "$1" in
             [ -w "/sys/devices/system/cpu/cpu$c/online" ] && echo 1 > "/sys/devices/system/cpu/cpu$c/online" 2>/dev/null
         done
         
-        # 2. Restore schedutil governor across all online cores for maximum UI fluidity
+        # 2. Restore schedutil governor and 900 MHz floor across all online cores for snappy UI fluidity
+        for m in /sys/devices/system/cpu/cpu*/cpufreq/scaling_min_freq; do
+            [ -w "$m" ] && echo 900000 > "$m" 2>/dev/null
+        done
         for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
             [ -w "$g" ] && echo schedutil > "$g" 2>/dev/null
         done
