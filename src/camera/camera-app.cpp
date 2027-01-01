@@ -3,7 +3,13 @@
 #include <X11/extensions/XShm.h>
 #include <X11/keysym.h>
 #include <wayland-client.h>
+#include <wayland-egl.h>
 #include "xdg-shell-client-protocol.h"
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES2/gl2.h>
+#include <GLES2/gl2ext.h>
+#include <system/window.h>
 #include <linux/memfd.h>
 #include <poll.h>
 #include <sys/mman.h>
@@ -357,7 +363,7 @@ static void cb_cfg_streams(void *, uint32_t *status, const hidl_vec<HalStream3_4
     if (hal_cfg && hal_cfg->mBuffer && hal_cfg->mSize > 0) {
         const auto &hs = hal_cfg->mBuffer[0];
         g_hal_fmt = hs.overrideFormat;
-        g_hal_usage = hs.producerUsage | hs.consumerUsage | 3;
+        g_hal_usage = hs.producerUsage | hs.consumerUsage | 3 | 0x100;
     }
 }
 
@@ -653,9 +659,9 @@ struct CameraSession {
         hidl_call3(&ret5, g_session, &reqs, &caches, &fn5, g_processReq);
     }
 
-    // Pipelined capture: submits next request before waiting/converting current frame
-    bool capture_frame_bgra(std::vector<uint8_t> &bgra_out) {
-        if (!active || frame_num == 0) return false;
+    // Pipelined capture: submits next request before waiting
+    int wait_frame_index() {
+        if (!active || frame_num == 0) return -1;
         uint32_t wait_fn = frame_num;
         int idx = (int)((wait_fn - 1) % kBufCount);
 
@@ -667,18 +673,27 @@ struct CameraSession {
                 return g_completed_frame.load() >= wait_fn;
             });
         }
+        return idx;
+    }
 
+    bool lock_and_convert_bgra(int idx, std::vector<uint8_t> &bgra_out) {
+        if (idx < 0 || idx >= kBufCount || !handles[idx]) return false;
         void *vaddr = nullptr;
         if (hybris_gralloc_lock(handles[idx], 3, 0, 0, (int)width, (int)height, &vaddr) != 0 || !vaddr) {
             return false;
         }
-
         const uint8_t *p = (const uint8_t *)vaddr;
         bgra_out.resize((size_t)height * width * 4);
         convert_nv21_to_bgra(p, stride, width, height, cam_idx, bgra_out.data());
-
         hybris_gralloc_unlock(handles[idx]);
         return true;
+    }
+
+    // Pipelined capture: submits next request before waiting/converting current frame
+    bool capture_frame_bgra(std::vector<uint8_t> &bgra_out) {
+        int idx = wait_frame_index();
+        if (idx < 0) return false;
+        return lock_and_convert_bgra(idx, bgra_out);
     }
 
     void close() {
@@ -1071,6 +1086,264 @@ struct DisplayBackend {
     int touch_x = 0, touch_y = 0;
     std::vector<UiEvent> pending;
 
+    /* Wayland EGL zero-copy state */
+    bool use_egl = false;
+    wl_egl_window *egl_win = nullptr;
+    EGLDisplay edpy = EGL_NO_DISPLAY;
+    EGLContext ectx = EGL_NO_CONTEXT;
+    EGLSurface esurf = EGL_NO_SURFACE;
+    PFNEGLCREATEIMAGEKHRPROC pCreateImage = nullptr;
+    PFNEGLDESTROYIMAGEKHRPROC pDestroyImage = nullptr;
+    PFNGLEGLIMAGETARGETTEXTURE2DOESPROC pImageTarget = nullptr;
+    GLuint prog_ext = 0, prog_ui = 0;
+    GLint ext_pos = -1, ext_uv = -1, ext_tex = -1;
+    GLint ui_pos = -1, ui_uv = -1, ui_tex = -1;
+    GLuint tex_ext = 0, tex_ui = 0;
+    bool ui_tex_allocated = false;
+    int ui_tex_w = 0, ui_tex_h = 0;
+    EGLImageKHR cam_imgs[4] = { EGL_NO_IMAGE_KHR, EGL_NO_IMAGE_KHR, EGL_NO_IMAGE_KHR, EGL_NO_IMAGE_KHR };
+    const void *cam_handles[4] = { nullptr, nullptr, nullptr, nullptr };
+
+    static void noop_anwb_ref(struct android_native_base_t *b) { (void)b; }
+
+    static GLuint compile_gl_prog(const char *vs_src, const char *fs_src) {
+        auto comp = [](GLenum type, const char *src) -> GLuint {
+            GLuint s = glCreateShader(type);
+            glShaderSource(s, 1, &src, nullptr);
+            glCompileShader(s);
+            GLint ok = 0;
+            glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+            if (!ok) { glDeleteShader(s); return 0; }
+            return s;
+        };
+        GLuint vs = comp(GL_VERTEX_SHADER, vs_src);
+        GLuint fs = comp(GL_FRAGMENT_SHADER, fs_src);
+        if (!vs || !fs) {
+            if (vs) glDeleteShader(vs);
+            if (fs) glDeleteShader(fs);
+            return 0;
+        }
+        GLuint p = glCreateProgram();
+        glAttachShader(p, vs);
+        glAttachShader(p, fs);
+        glLinkProgram(p);
+        glDeleteShader(vs);
+        glDeleteShader(fs);
+        GLint ok = 0;
+        glGetProgramiv(p, GL_LINK_STATUS, &ok);
+        if (!ok) { glDeleteProgram(p); return 0; }
+        return p;
+    }
+
+    bool init_egl() {
+        edpy = eglGetDisplay((EGLNativeDisplayType)wdpy);
+        if (edpy == EGL_NO_DISPLAY) return false;
+        EGLint maj = 0, min = 0;
+        if (!eglInitialize(edpy, &maj, &min)) { edpy = EGL_NO_DISPLAY; return false; }
+
+        EGLint cfg_attr[] = {
+            EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+            EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+            EGL_NONE
+        };
+        EGLConfig cfg = nullptr;
+        EGLint ncfg = 0;
+        if (!eglChooseConfig(edpy, cfg_attr, &cfg, 1, &ncfg) || ncfg < 1) {
+            eglTerminate(edpy); edpy = EGL_NO_DISPLAY; return false;
+        }
+        EGLint ctx_attr[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
+        ectx = eglCreateContext(edpy, cfg, EGL_NO_CONTEXT, ctx_attr);
+        if (ectx == EGL_NO_CONTEXT) { eglTerminate(edpy); edpy = EGL_NO_DISPLAY; return false; }
+
+        egl_win = wl_egl_window_create(wsurf, w, h);
+        if (!egl_win) { eglDestroyContext(edpy, ectx); ectx = EGL_NO_CONTEXT; eglTerminate(edpy); edpy = EGL_NO_DISPLAY; return false; }
+        esurf = eglCreateWindowSurface(edpy, cfg, (EGLNativeWindowType)egl_win, nullptr);
+        if (esurf == EGL_NO_SURFACE || !eglMakeCurrent(edpy, esurf, esurf, ectx)) {
+            if (esurf != EGL_NO_SURFACE) eglDestroySurface(edpy, esurf);
+            esurf = EGL_NO_SURFACE;
+            wl_egl_window_destroy(egl_win); egl_win = nullptr;
+            eglDestroyContext(edpy, ectx); ectx = EGL_NO_CONTEXT;
+            eglTerminate(edpy); edpy = EGL_NO_DISPLAY;
+            return false;
+        }
+        eglSwapInterval(edpy, 0);
+
+        pCreateImage = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
+        pDestroyImage = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
+        pImageTarget = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
+        if (!pCreateImage || !pDestroyImage || !pImageTarget) return false;
+
+        const char *vs_src =
+            "attribute vec2 a_pos;\n"
+            "attribute vec2 a_uv;\n"
+            "varying vec2 v_uv;\n"
+            "void main() { gl_Position = vec4(a_pos, 0.0, 1.0); v_uv = a_uv; }\n";
+        const char *fs_ext =
+            "#extension GL_OES_EGL_image_external : require\n"
+            "precision mediump float;\n"
+            "varying vec2 v_uv;\n"
+            "uniform samplerExternalOES u_tex;\n"
+            "void main() { gl_FragColor = vec4(texture2D(u_tex, v_uv).rgb, 1.0); }\n";
+        const char *fs_ui =
+            "precision mediump float;\n"
+            "varying vec2 v_uv;\n"
+            "uniform sampler2D u_tex;\n"
+            "void main() { gl_FragColor = texture2D(u_tex, v_uv).bgra; }\n";
+
+        prog_ext = compile_gl_prog(vs_src, fs_ext);
+        prog_ui = compile_gl_prog(vs_src, fs_ui);
+        if (!prog_ext || !prog_ui) return false;
+
+        ext_pos = glGetAttribLocation(prog_ext, "a_pos");
+        ext_uv  = glGetAttribLocation(prog_ext, "a_uv");
+        ext_tex = glGetUniformLocation(prog_ext, "u_tex");
+        ui_pos  = glGetAttribLocation(prog_ui, "a_pos");
+        ui_uv   = glGetAttribLocation(prog_ui, "a_uv");
+        ui_tex  = glGetUniformLocation(prog_ui, "u_tex");
+
+        glGenTextures(1, &tex_ext);
+        glBindTexture(GL_TEXTURE_EXTERNAL_OES, tex_ext);
+        glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+        glGenTextures(1, &tex_ui);
+        glBindTexture(GL_TEXTURE_2D, tex_ui);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+        use_egl = true;
+        return true;
+    }
+
+    void invalidate_cam_images() {
+        if (!use_egl || !pDestroyImage || edpy == EGL_NO_DISPLAY) return;
+        for (int i = 0; i < 4; i++) {
+            if (cam_imgs[i] != EGL_NO_IMAGE_KHR) {
+                pDestroyImage(edpy, cam_imgs[i]);
+                cam_imgs[i] = EGL_NO_IMAGE_KHR;
+            }
+            cam_handles[i] = nullptr;
+        }
+    }
+
+    void upload_ui_texture() {
+        if (!wshm_data) return;
+        glBindTexture(GL_TEXTURE_2D, tex_ui);
+        if (!ui_tex_allocated || ui_tex_w != w || ui_tex_h != h) {
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, wshm_data);
+            ui_tex_allocated = true;
+            ui_tex_w = w;
+            ui_tex_h = h;
+        } else {
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, wshm_data);
+        }
+    }
+
+    void draw_ui_overlay(bool upload_ui) {
+        if (upload_ui) upload_ui_texture();
+        const float verts[] = {
+            -1.0f,  1.0f, 0.0f, 0.0f,
+             1.0f,  1.0f, 1.0f, 0.0f,
+            -1.0f, -1.0f, 0.0f, 1.0f,
+             1.0f, -1.0f, 1.0f, 1.0f,
+        };
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        glUseProgram(prog_ui);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, tex_ui);
+        glUniform1i(ui_tex, 0);
+        glEnableVertexAttribArray((GLuint)ui_pos);
+        glEnableVertexAttribArray((GLuint)ui_uv);
+        glVertexAttribPointer((GLuint)ui_pos, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), verts);
+        glVertexAttribPointer((GLuint)ui_uv,  2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), verts + 2);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glDisableVertexAttribArray((GLuint)ui_pos);
+        glDisableVertexAttribArray((GLuint)ui_uv);
+        glDisable(GL_BLEND);
+    }
+
+    bool present_egl_camera(int slot_idx, const void *handle, int buf_w, int buf_h,
+                            uint32_t buf_stride, int fmt, uint64_t usage, int cam_idx,
+                            double zoom, int dst_x, int dst_y, int dst_w, int dst_h, bool upload_ui) {
+        if (!use_egl || !handle || slot_idx < 0 || slot_idx >= 4) return false;
+        if (cam_handles[slot_idx] != handle) {
+            if (cam_imgs[slot_idx] != EGL_NO_IMAGE_KHR) {
+                pDestroyImage(edpy, cam_imgs[slot_idx]);
+                cam_imgs[slot_idx] = EGL_NO_IMAGE_KHR;
+            }
+            ANativeWindowBuffer anwb;
+            memset(&anwb, 0, sizeof(anwb));
+            anwb.common.magic = ANDROID_NATIVE_BUFFER_MAGIC;
+            anwb.common.version = sizeof(ANativeWindowBuffer);
+            anwb.common.incRef = noop_anwb_ref;
+            anwb.common.decRef = noop_anwb_ref;
+            anwb.width = buf_w;
+            anwb.height = buf_h;
+            anwb.stride = (int)buf_stride;
+            anwb.format = fmt;
+            anwb.usage = (int)usage;
+            anwb.handle = (buffer_handle_t)handle;
+            cam_imgs[slot_idx] = pCreateImage(edpy, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID,
+                                              (EGLClientBuffer)&anwb, nullptr);
+            if (cam_imgs[slot_idx] == EGL_NO_IMAGE_KHR) return false;
+            cam_handles[slot_idx] = handle;
+        }
+
+        glViewport(0, 0, w, h);
+        glClearColor(0.04f, 0.04f, 0.05f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+
+        float x0 = 2.0f * dst_x / w - 1.0f;
+        float x1 = 2.0f * (dst_x + dst_w) / w - 1.0f;
+        float y0 = 1.0f - 2.0f * dst_y / h;
+        float y1 = 1.0f - 2.0f * (dst_y + dst_h) / h;
+
+        float z = (zoom > 1.0) ? (float)zoom : 1.0f;
+        auto zuv = [z](float c) -> float { return 0.5f + (c - 0.5f) / z; };
+
+        float u_tl, v_tl, u_tr, v_tr, u_bl, v_bl, u_br, v_br;
+        if (cam_idx == 0) {
+            u_tl = zuv(0.0f); v_tl = zuv(1.0f);
+            u_tr = zuv(0.0f); v_tr = zuv(0.0f);
+            u_bl = zuv(1.0f); v_bl = zuv(1.0f);
+            u_br = zuv(1.0f); v_br = zuv(0.0f);
+        } else {
+            u_tl = zuv(1.0f); v_tl = zuv(0.0f);
+            u_tr = zuv(1.0f); v_tr = zuv(1.0f);
+            u_bl = zuv(0.0f); v_bl = zuv(0.0f);
+            u_br = zuv(0.0f); v_br = zuv(1.0f);
+        }
+
+        const float verts[] = {
+            x0, y0, u_tl, v_tl,
+            x1, y0, u_tr, v_tr,
+            x0, y1, u_bl, v_bl,
+            x1, y1, u_br, v_br,
+        };
+        glUseProgram(prog_ext);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_EXTERNAL_OES, tex_ext);
+        pImageTarget(GL_TEXTURE_EXTERNAL_OES, (GLeglImageOES)cam_imgs[slot_idx]);
+        glUniform1i(ext_tex, 0);
+        glEnableVertexAttribArray((GLuint)ext_pos);
+        glEnableVertexAttribArray((GLuint)ext_uv);
+        glVertexAttribPointer((GLuint)ext_pos, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), verts);
+        glVertexAttribPointer((GLuint)ext_uv,  2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), verts + 2);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glDisableVertexAttribArray((GLuint)ext_pos);
+        glDisableVertexAttribArray((GLuint)ext_uv);
+
+        draw_ui_overlay(upload_ui);
+        eglSwapBuffers(edpy, esurf);
+        return true;
+    }
+
     static void xdg_wm_ping(void *, xdg_wm_base *b, uint32_t serial) {
         xdg_wm_base_pong(b, serial);
     }
@@ -1226,6 +1499,18 @@ struct DisplayBackend {
                 (unsigned char *)ximg->data, CAIRO_FORMAT_RGB24, w, h, ximg->bytes_per_line);
             cr = cairo_create(csurf);
             return true;
+        } else if (use_egl) {
+            if (wshm_data) { free(wshm_data); wshm_data = nullptr; }
+            wstride = w * 4;
+            wshm_size = (size_t)wstride * (size_t)h;
+            wshm_data = (uint8_t *)calloc(1, wshm_size);
+            if (!wshm_data) return false;
+            if (egl_win) wl_egl_window_resize(egl_win, w, h, 0, 0);
+            ui_tex_allocated = false;
+            csurf = cairo_image_surface_create_for_data(
+                wshm_data, CAIRO_FORMAT_ARGB32, w, h, wstride);
+            cr = cairo_create(csurf);
+            return true;
         } else {
             if (wbuf) { wl_buffer_destroy(wbuf); wbuf = nullptr; }
             if (wshm_data) { munmap(wshm_data, wshm_size); wshm_data = nullptr; }
@@ -1314,6 +1599,7 @@ struct DisplayBackend {
             pending.clear();
         }
         if (w <= 100 || h <= 100) { w = 480; h = 1020; }
+        init_egl();
         return alloc_buffer(w, h);
     }
 
@@ -1363,6 +1649,14 @@ struct DisplayBackend {
             XFlush(xdpy);
             return;
         }
+        if (use_egl) {
+            glViewport(0, 0, w, h);
+            glClearColor(0.04f, 0.04f, 0.05f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+            draw_ui_overlay(true);
+            eglSwapBuffers(edpy, esurf);
+            return;
+        }
         wl_surface_attach(wsurf, wbuf, 0, 0);
         wl_surface_damage_buffer(wsurf, x, y, pw, ph);
         wl_surface_commit(wsurf);
@@ -1382,6 +1676,21 @@ struct DisplayBackend {
             if (xwin) XDestroyWindow(xdpy, xwin);
             if (xdpy) XCloseDisplay(xdpy);
         } else {
+            if (use_egl) {
+                invalidate_cam_images();
+                if (tex_ext) glDeleteTextures(1, &tex_ext);
+                if (tex_ui) glDeleteTextures(1, &tex_ui);
+                if (prog_ext) glDeleteProgram(prog_ext);
+                if (prog_ui) glDeleteProgram(prog_ui);
+                if (edpy != EGL_NO_DISPLAY) {
+                    eglMakeCurrent(edpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+                    if (esurf != EGL_NO_SURFACE) eglDestroySurface(edpy, esurf);
+                    if (ectx != EGL_NO_CONTEXT) eglDestroyContext(edpy, ectx);
+                    eglTerminate(edpy);
+                }
+                if (egl_win) wl_egl_window_destroy(egl_win);
+                if (wshm_data) { free(wshm_data); wshm_data = nullptr; }
+            }
             if (wbuf) wl_buffer_destroy(wbuf);
             if (wshm_data) munmap(wshm_data, wshm_size);
             if (xt) xdg_toplevel_destroy(xt);
@@ -1742,6 +2051,7 @@ int main() {
             }
             cur_cam = 1 - cur_cam;
             zoom_factor = 1.0;
+            ui.invalidate_cam_images();
             cam.open(cur_cam, hd_mode ? 1280 : 640, hd_mode ? 720 : 480);
             apply_all_settings();
             toast_msg = (cur_cam == 0) ? "Rear Camera" : "Front Camera";
@@ -1757,7 +2067,9 @@ int main() {
             af_trigger_pending = 0;
         }
 
-        if (cam.active && cam.capture_frame_bgra(frame_bgra)) {
+        int slot_idx = cam.active ? cam.wait_frame_index() : -1;
+        bool need_cpu_bgra = (!ui.use_egl || vrec.active || do_capture);
+        if (slot_idx >= 0 && (!need_cpu_bgra || cam.lock_and_convert_bgra(slot_idx, frame_bgra))) {
             const uint32_t fw = cam.height; // 480
             const uint32_t fh = cam.width;  // 640
 
@@ -1768,15 +2080,17 @@ int main() {
             if (zoom_factor > 1.01) {
                 disp_w = (uint32_t)(fw / zoom_factor) & ~1u;
                 disp_h = (uint32_t)(fh / zoom_factor) & ~1u;
-                uint32_t ox = (fw - disp_w) / 2;
-                uint32_t oy = (fh - disp_h) / 2;
-                zoomed_bgra.resize((size_t)disp_w * disp_h * 4);
-                for (uint32_t y = 0; y < disp_h; y++) {
-                    memcpy(zoomed_bgra.data() + (size_t)y * disp_w * 4,
-                           frame_bgra.data() + ((size_t)(oy + y) * fw + ox) * 4,
-                           (size_t)disp_w * 4);
+                if (need_cpu_bgra) {
+                    uint32_t ox = (fw - disp_w) / 2;
+                    uint32_t oy = (fh - disp_h) / 2;
+                    zoomed_bgra.resize((size_t)disp_w * disp_h * 4);
+                    for (uint32_t y = 0; y < disp_h; y++) {
+                        memcpy(zoomed_bgra.data() + (size_t)y * disp_w * 4,
+                               frame_bgra.data() + ((size_t)(oy + y) * fw + ox) * 4,
+                               (size_t)disp_w * 4);
+                    }
+                    disp_ptr = zoomed_bgra.data();
                 }
-                disp_ptr = zoomed_bgra.data();
             }
 
             if (vrec.active) {
@@ -1832,16 +2146,26 @@ int main() {
             int dst_x = (win_w - dst_w) / 2;
             int dst_y = top_h + sub_h + (avail_h - dst_h) / 2;
 
-            cairo_surface_t *fsurf = cairo_image_surface_create_for_data(
-                (unsigned char *)disp_ptr, CAIRO_FORMAT_RGB24, (int)disp_w, (int)disp_h, (int)(disp_w * 4));
-            cairo_save(cr);
-            cairo_translate(cr, dst_x, dst_y);
-            cairo_scale(cr, scale, scale);
-            cairo_set_source_surface(cr, fsurf, 0, 0);
-            cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_FAST);
-            cairo_paint(cr);
-            cairo_restore(cr);
-            cairo_surface_destroy(fsurf);
+            if (ui.use_egl) {
+                if (redraw_bars || show_grid || timer_rem > 0 || flash_frames > 0 || focus_frames > 0) {
+                    cairo_save(cr);
+                    cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+                    cairo_rectangle(cr, dst_x, dst_y, dst_w, dst_h);
+                    cairo_fill(cr);
+                    cairo_restore(cr);
+                }
+            } else {
+                cairo_surface_t *fsurf = cairo_image_surface_create_for_data(
+                    (unsigned char *)disp_ptr, CAIRO_FORMAT_RGB24, (int)disp_w, (int)disp_h, (int)(disp_w * 4));
+                cairo_save(cr);
+                cairo_translate(cr, dst_x, dst_y);
+                cairo_scale(cr, scale, scale);
+                cairo_set_source_surface(cr, fsurf, 0, 0);
+                cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_FAST);
+                cairo_paint(cr);
+                cairo_restore(cr);
+                cairo_surface_destroy(fsurf);
+            }
 
             if (show_grid) {
                 cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.32);
@@ -1883,7 +2207,14 @@ int main() {
             }
 
             if (!redraw_bars) {
-                ui.present(dst_x, dst_y, dst_w, dst_h);
+                if (ui.use_egl) {
+                    bool overlay_dirty = (show_grid || timer_rem > 0 || flash_frames > 0 || focus_frames > 0);
+                    ui.present_egl_camera(slot_idx, cam.handles[slot_idx], (int)cam.width, (int)cam.height,
+                                          cam.stride, g_hal_fmt, g_hal_usage, cam.cam_idx, zoom_factor,
+                                          dst_x, dst_y, dst_w, dst_h, overlay_dirty);
+                } else {
+                    ui.present(dst_x, dst_y, dst_w, dst_h);
+                }
                 continue;
             }
             ui_dirty = (toast_frames > 0 || flash_frames > 0 || focus_frames > 0 || timer_rem > 0);
@@ -2077,7 +2408,13 @@ int main() {
             cairo_move_to(cr, cx_flip - 16, cy + 68);
             cairo_show_text(cr, "Flip");
 
-            ui.present(0, 0, win_w, win_h);
+            if (ui.use_egl) {
+                ui.present_egl_camera(slot_idx, cam.handles[slot_idx], (int)cam.width, (int)cam.height,
+                                      cam.stride, g_hal_fmt, g_hal_usage, cam.cam_idx, zoom_factor,
+                                      dst_x, dst_y, dst_w, dst_h, true);
+            } else {
+                ui.present(0, 0, win_w, win_h);
+            }
         } else {
             usleep(30000);
         }

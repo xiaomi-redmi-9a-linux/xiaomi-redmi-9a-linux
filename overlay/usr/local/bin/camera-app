@@ -3,4 +3,8 @@ if ! pgrep -x camerahalserver >/dev/null 2>&1; then
 	doas /usr/local/bin/camera-hal-start.sh >/dev/null 2>&1 || true
 	sleep 1
 fi
+if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+	export HYBRIS_EGLPLATFORM=wayland
+	export EGL_PLATFORM=wayland
+fi
 exec /usr/local/bin/droid-media-run /usr/local/bin/camera-app-bin "$@"
