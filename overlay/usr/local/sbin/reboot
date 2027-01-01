@@ -1,0 +1,9 @@
+#!/bin/sh
+if [ "$#" -eq 1 ]; then
+	case "$1" in
+		fastboot|bootloader|recovery|charger)
+			exec /usr/local/bin/reboot-mode "$1"
+			;;
+	esac
+fi
+exec /sbin/reboot "$@"

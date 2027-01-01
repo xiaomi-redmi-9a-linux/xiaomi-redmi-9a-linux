@@ -139,6 +139,8 @@ case "$WMCLASS" in
 			$icon_out Logout             ^ 0 ^ confirm Logout && sxmo_power.sh logout
 			$icon_rol Switch WM          ^ 0 ^ sxmo_power.sh togglewm
 			$icon_rld Reboot             ^ 0 ^ confirm Reboot && sxmo_power.sh reboot
+			$icon_rld Reboot Fastboot    ^ 0 ^ confirm 'Reboot Fastboot' && doas /usr/local/bin/reboot-mode fastboot
+			$icon_rld Reboot Recovery    ^ 0 ^ confirm 'Reboot Recovery' && doas /usr/local/bin/reboot-mode recovery
 			$icon_pwr Poweroff           ^ 0 ^ confirm Poweroff && sxmo_power.sh poweroff
 		"
 		WINNAME=Power
