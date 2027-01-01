@@ -363,7 +363,7 @@ static void cb_cfg_streams(void *, uint32_t *status, const hidl_vec<HalStream3_4
     if (hal_cfg && hal_cfg->mBuffer && hal_cfg->mSize > 0) {
         const auto &hs = hal_cfg->mBuffer[0];
         g_hal_fmt = hs.overrideFormat;
-        g_hal_usage = hs.producerUsage | hs.consumerUsage | 3 | 0x100;
+        g_hal_usage = hs.producerUsage | hs.consumerUsage | 3;
     }
 }
 
@@ -1103,6 +1103,7 @@ struct DisplayBackend {
     int ui_tex_w = 0, ui_tex_h = 0;
     EGLImageKHR cam_imgs[4] = { EGL_NO_IMAGE_KHR, EGL_NO_IMAGE_KHR, EGL_NO_IMAGE_KHR, EGL_NO_IMAGE_KHR };
     const void *cam_handles[4] = { nullptr, nullptr, nullptr, nullptr };
+    ANativeWindowBuffer cam_anwb[4]{};
 
     static void noop_anwb_ref(struct android_native_base_t *b) { (void)b; }
 
@@ -1277,7 +1278,7 @@ struct DisplayBackend {
                 pDestroyImage(edpy, cam_imgs[slot_idx]);
                 cam_imgs[slot_idx] = EGL_NO_IMAGE_KHR;
             }
-            ANativeWindowBuffer anwb;
+            ANativeWindowBuffer &anwb = cam_anwb[slot_idx];
             memset(&anwb, 0, sizeof(anwb));
             anwb.common.magic = ANDROID_NATIVE_BUFFER_MAGIC;
             anwb.common.version = sizeof(ANativeWindowBuffer);
