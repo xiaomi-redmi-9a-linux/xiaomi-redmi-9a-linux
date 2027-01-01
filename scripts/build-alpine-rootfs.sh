@@ -353,7 +353,6 @@ if [ -d "$STOCK_DUMP" ]; then
     [ -f "$STOCK_DUMP/system/system/etc/ld.config.29.txt" ] && cp -a "$STOCK_DUMP/system/system/etc/ld.config.29.txt" "$BUILD_DIR/system/etc/"
     [ -d "$STOCK_DUMP/vendor/bin" ] && cp -a "$STOCK_DUMP/vendor/bin/." "$BUILD_DIR/vendor/bin/"
     [ -d "$STOCK_DUMP/vendor/lib" ] && cp -a "$STOCK_DUMP/vendor/lib/." "$BUILD_DIR/vendor/lib/"
-    [ -f "$BUILD_DIR/vendor/lib/hw/gralloc.default.so" ] && mv "$BUILD_DIR/vendor/lib/hw/gralloc.default.so" "$BUILD_DIR/vendor/lib/hw/gralloc.aosp.so"
     [ -d "$STOCK_DUMP/vendor/etc" ] && cp -a "$STOCK_DUMP/vendor/etc/." "$BUILD_DIR/vendor/etc/"
 fi
 ANDROID16_DUMP="${ANDROID_DUMP_DIR:-$WORKSPACE_DIR/CR-Droid-Android16}"
