@@ -13,6 +13,7 @@
 doas /usr/bin/blossom_power_profile.sh unlock &
 
 sxmo_wm.sh display on
+[ "$SXMO_WM" = "sway" ] && swaymsg output '*' power on >/dev/null 2>&1 || true
 sxmo_wm.sh inputevent touchscreen on
 
 # Resume X11 background widgets/clipboard sync paused on screenoff
