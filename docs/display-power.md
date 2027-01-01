@@ -15,6 +15,12 @@ MediaTek's display engine responds to standard `FBIOBLANK` ioctls:
 * `mtk-fb-blank off`: calls `ioctl(fd, FBIOBLANK, FB_BLANK_POWERDOWN)`.
 * `mtk-fb-blank on`: calls `ioctl(fd, FBIOBLANK, FB_BLANK_UNBLANK)`.
 
+Under Sway (`vkms`), Wayland DPMS does not blank `/dev/fb0`, and Sway 1.12 requires `output '*' power on` on wake to re-enable touch input:
+* [`overlay/usr/bin/blossom_power_profile.sh`](../overlay/usr/bin/blossom_power_profile.sh) writes `4` to `/sys/class/graphics/fb0/blank` on `screenoff` (powering down the DSI panel, PWM backlight, and `NVT-ts`) and `0` on `unlock` (also restoring the `900 MHz` CPU `scaling_min_freq` floor set at boot by [`overlay/etc/local.d/cpu_boost.start`](../overlay/etc/local.d/cpu_boost.start)).
+* [`overlay/home/user/.config/sxmo/hooks/sxmo_hook_unlock.sh`](../overlay/home/user/.config/sxmo/hooks/sxmo_hook_unlock.sh) runs `swaymsg output '*' power on` alongside `sxmo_wm.sh display on` so touch resumes reliably.
+* [`overlay/etc/elogind/logind.conf.d/10-sxmo-power.conf`](../overlay/etc/elogind/logind.conf.d/10-sxmo-power.conf) sets `HandlePowerKey=ignore` (and suspend/hibernate keys) so `elogind` does not power off the phone on power-button press.
+* [`overlay/home/user/.config/sxmo/hooks/sxmo_hook_battery.sh`](../overlay/home/user/.config/sxmo/hooks/sxmo_hook_battery.sh) reads `/sys/class/power_supply/<name>/status` directly so Sxmo displays charging accurately even when MT6357 reports negative `current_now`.
+
 When unblanked, the Novatek touch controller re-initializes and the display controller re-enables CMDQ execution.
 
 ### 2. Button Debounce & Cooldown Lockout

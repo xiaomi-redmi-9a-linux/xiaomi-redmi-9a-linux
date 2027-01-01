@@ -18,6 +18,8 @@ Three runtime prerequisites were required for `camerahalserver` to register and 
    `ICameraDevice::open()` blocks inside `NSCam::GrallocAllocator::Allocator` waiting for `android.hardware.graphics.allocator@2.0::IAllocator/default`, provided by `/vendor/bin/hw/android.hardware.graphics.allocator@2.0-service`.
 3. **VINTF `IMapper@2.1` Manifest Entry:**
    The 32-bit `camerahalserver` uses `/vendor/lib/hw/android.hardware.graphics.mapper@2.0-impl-2.1.so` via `PassthroughServiceManager` during `configureStreams`. `/vendor/etc/vintf/manifest.xml` must declare `android.hardware.graphics.mapper` `@2.1::IMapper/default` (and `android.hardware.graphics.allocator` `@2.0::IAllocator/default`) before `hwservicemanager` starts.
+4. **32-bit HIDL Property/Ashmem Shim & PowerVR `1.13` Gralloc Compatibility:**
+   `mtk-power-hal`, `android-graphics-allocator`, and `mtk-camera-hal` preload `/vendor/lib/libhidl_prop_shim.so` (`src/camera/hidl-prop-shim.c`) with `LD_LIBRARY_PATH="/system/lib:/system/lib/vndk-29:/vendor/lib"` (providing `liblz4.so`). The shim short-circuits `WaitForProperty`, allows `selinux_check_access`, provides `/dev/ashmem` wrappers, and supplies `persist.vendor.camera3.pipeline.bufnum.*` properties so `P1StreamInfoBuilder` does not abort. The 32-bit `gralloc.mt6765.so` and `libPVRMtkutils.so` / `libsrv_um.so` / `libgralloctypes*.so` in `overlay/vendor/lib/` bridge `allocator@2.0-service` to the `1.13` PowerVR kernel driver while keeping the 64-bit Android 16 PowerVR stack intact for Wayland/Vulkan.
 
 ## OpenRC Services
 
